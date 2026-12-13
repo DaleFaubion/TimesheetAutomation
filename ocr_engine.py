@@ -1362,7 +1362,7 @@ Return JSON strictly matching this schema:
         s = str(t_raw).strip()
         if not s or s.upper() in {"N/A", "NA", "NONE", "NULL", "-", "--", "?"}:
             return ""
-        s_norm = re.sub(r'\b([ap])\.?\s*m\.?\b', lambda m: f"{m.group(1).upper()}M", s, flags=re.IGNORECASE)
+        s_norm = re.sub(r'\b([ap])\.?\s*m\.?(?=\s|$)', lambda m: f"{m.group(1).upper()}M", s, flags=re.IGNORECASE)
         m = re.match(r'^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?$', s_norm, re.IGNORECASE)
         if m:
             h = int(m.group(1))
