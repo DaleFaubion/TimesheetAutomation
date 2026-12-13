@@ -3,6 +3,8 @@ import re
 import cv2
 import base64
 import io
+import time
+import threading
 import requests
 import numpy as np
 from PIL import Image, ImageOps
@@ -12,8 +14,10 @@ from datetime import datetime
 import difflib
 import json
 import config
+import utils
 
 _ocr_engine = None
+_ocr_engine_lock = threading.Lock()
 
 def get_worker_roster() -> list:
     """Returns the dynamically configured AFCR worker roster from config."""
@@ -22,7 +26,9 @@ def get_worker_roster() -> list:
 def get_ocr_engine():
     global _ocr_engine
     if _ocr_engine is None:
-        _ocr_engine = RapidOCR()
+        with _ocr_engine_lock:
+            if _ocr_engine is None:
+                _ocr_engine = RapidOCR()
     return _ocr_engine
 
 def preprocess_image(image_path: str):
@@ -264,44 +270,12 @@ def parse_workday_time(clean_str: str, default_h: int = None, min_time_in: str =
     return f"{h:02d}:{mins:02d} {period}"
 
 def parse_time_minutes(time_str: str):
-    """Parses time string to minutes from midnight."""
-    if not time_str:
-        return None
-    s = str(time_str).strip().lower().replace(" ", "")
-    is_pm = "pm" in s
-    is_am = "am" in s
-    clean = re.sub(r'[^0-9:]', '', s)
-    if ":" in clean:
-        parts = clean.split(":")
-        h = int(parts[0]) if parts[0] else 0
-        m = int(parts[1]) if len(parts) > 1 and parts[1] else 0
-    else:
-        return None
-        
-    if is_pm and h < 12:
-        h += 12
-    elif is_am and h == 12:
-        h = 0
-        
-    return h * 60 + m
+    """Parses time string to minutes from midnight (delegates to utils)."""
+    return utils.parse_time_minutes(time_str)
 
 def calculate_time_duration(time_in_str: str, time_out_str: str) -> str:
-    """Calculates difference between two times, formatting as HH:MM:SS."""
-    in_m = parse_time_minutes(time_in_str)
-    out_m = parse_time_minutes(time_out_str)
-    if in_m is None or out_m is None:
-        return "0:00:00"
-
-    diff = out_m - in_m
-    if diff < 0 and out_m < 720:
-        out_m += 720
-        diff = out_m - in_m
-    if diff < 0:
-        diff = max(0, diff + 1440)
-
-    hrs = diff // 60
-    mins = diff % 60
-    return f"{hrs}:{mins:02d}:00"
+    """Calculates difference between two times as HH:MM:SS (delegates to utils)."""
+    return utils.calculate_time_duration(time_in_str, time_out_str)
 
 def match_worker_name(raw_name: str) -> str:
     """Fuzzy matches OCR name against the known AFCR worker roster."""
@@ -1090,6 +1064,73 @@ def _process_document_ocr_local(image_path: str, context: dict = None) -> dict:
         "raw_text": full_text
     }
 
+def flag_suspicious_rows(rows: list) -> list:
+    """
+    Runs deterministic post-OCR sanity checks across extracted rows so overlaps,
+    inverted/zero durations, or unusually long shifts are automatically flagged
+    for manager review instead of slipping through silently.
+    """
+    if not rows:
+        return rows
+
+    def _add_reason(row: dict, reason: str):
+        row["is_partial"] = True
+        if not row.get("is_na"):
+            row["status"] = "needs_review"
+        existing = str(row.get("review_reason") or "").strip()
+        if reason not in existing:
+            row["review_reason"] = f"{existing}; {reason}" if existing else reason
+
+    parsed_intervals = []
+    for idx, row in enumerate(rows):
+        if not isinstance(row, dict) or row.get("is_na"):
+            continue
+        t_in = str(row.get("time_in") or "").strip()
+        t_out = str(row.get("time_out") or "").strip()
+        if t_in and not t_out:
+            _add_reason(row, "Missing Time Out")
+            continue
+        if t_out and not t_in:
+            _add_reason(row, "Missing Time In")
+            continue
+        if not t_in and not t_out:
+            continue
+
+        m_in = parse_time_minutes(t_in)
+        m_out = parse_time_minutes(t_out)
+        if m_in is None or m_out is None:
+            _add_reason(row, "Unrecognized time format")
+            continue
+        if m_out <= m_in:
+            _add_reason(row, "Time Out is earlier than Time In")
+            continue
+        if (m_out - m_in) > 10 * 60:
+            _add_reason(row, "Unusually long shift (>10 hrs)")
+
+        date_key = re.sub(r'\s+', '', str(row.get("date") or ""))
+        cart_key = str(row.get("cart_id") or "").strip().upper()
+        parsed_intervals.append((idx, date_key, cart_key, m_in, m_out, row))
+
+    # Flag strict overlaps on the same date (adjacent handoffs like 08:30 -> 08:30 are allowed).
+    for i in range(len(parsed_intervals)):
+        idx_a, date_a, cart_a, in_a, out_a, row_a = parsed_intervals[i]
+        if not date_a:
+            continue
+        for j in range(i + 1, len(parsed_intervals)):
+            idx_b, date_b, cart_b, in_b, out_b, row_b = parsed_intervals[j]
+            if date_a != date_b:
+                continue
+            if cart_a and cart_b and cart_a != cart_b:
+                continue
+            if in_a < out_b and in_b < out_a:
+                code_a = row_a.get("code") or f"Row {idx_a + 1}"
+                code_b = row_b.get("code") or f"Row {idx_b + 1}"
+                _add_reason(row_a, f"Overlaps {code_b} ({row_b.get('time_in')} - {row_b.get('time_out')})")
+                _add_reason(row_b, f"Overlaps {code_a} ({row_a.get('time_in')} - {row_a.get('time_out')})")
+
+    return rows
+
+
 def process_gemini_vision_ocr(image_path: str, api_key: str = None, model: str = None, context: dict = None) -> dict:
     """
     Multimodal Cloud Vision OCR using Google Gemini Flash.
@@ -1103,9 +1144,9 @@ def process_gemini_vision_ocr(image_path: str, api_key: str = None, model: str =
     if not key:
         raise ValueError("Google Gemini API Key is required for Cloud Vision OCR.")
 
-    target_model = model or settings.get("gemini_model") or "gemini-flash-lite-latest"
+    target_model = model or settings.get("gemini_model") or config.DEFAULT_GEMINI_MODEL
 
-    # 1. Load and optimize image for upload (max 2048px maintains handwriting detail while sub-second upload)
+    # 1. Load and optimize image for upload (lossless PNG keeps faint pencil & digit boxes crisp)
     pil_img = Image.open(image_path)
     try:
         pil_img = ImageOps.exif_transpose(pil_img)
@@ -1120,15 +1161,15 @@ def process_gemini_vision_ocr(image_path: str, api_key: str = None, model: str =
         pil_img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
 
     buf = io.BytesIO()
-    pil_img.save(buf, format="JPEG", quality=92)
+    pil_img.save(buf, format="PNG", optimize=True)
     b64_image = base64.b64encode(buf.getvalue()).decode("utf-8")
 
     # 2. Build contextual prompt
     roster = config.get_worker_roster()
     cart_tabs = config.get_cart_tabs()
-    ctx_worker = context.get("worker_name", "")
-    ctx_cart = context.get("cart_id", "")
-    ctx_date = context.get("date", "")
+    ctx_worker = str(context.get("worker_name") or "").strip()
+    ctx_cart = str(context.get("cart_id") or "").strip()
+    ctx_date = str(context.get("date") or "").strip()
 
     prompt = f"""You are an expert handwriting timesheet recognition AI for Affordable Food Cart Rentals (AFCR).
 Your task is to accurately extract all timesheet information from this scanned document.
@@ -1140,26 +1181,30 @@ Context from prior pages: Worker: {ctx_worker or 'Unknown'}, Cart: {ctx_cart or 
 Key formatting instructions for this document:
 1. HEADER:
    - Worker Name: Written in capital letter boxes next to 'Name' (e.g. 'I S R A E L   C H O N A Y' -> 'Israel'). Match against the worker roster.
-   - Cart #: 4 digit boxes next to 'FC' (e.g. '0 1 2 9' -> 'FC129'). Always format as FC followed by numbers, e.g. 'FC129'.
-   - Date: If written in header, format MM/DD/YY. Otherwise use context date '{ctx_date}' or row dates.
+   - Cart #: 4 digit boxes next to 'FC' (e.g. '0 1 2 9' -> 'FC129'). The 4 boxes after 'FC' ALWAYS contain numeric digits 0-9 (do not read narrow '0'/'1' as letters like 'D'/'L'). Always format as 'FC' + digits without leading zero, e.g. 'FC129'.
+   - Date: Keep the exact month/day written on the form (e.g. '10/29'). NEVER invent or guess a year if no year is visibly written. Only use context date '{ctx_date}' if no date appears on the page or row.
 
-2. TIME CONVERSIONS:
+2. DIGIT BOX ACCURACY & TIME CONVERSIONS:
+   - Inspect each handwritten digit inside boxes carefully: distinguish '8' vs '9' vs '6' vs '0' (an '8' has both upper and lower closed loops, unlike '9').
+   - Use sequential workflow clues across tasks on the page when digits are ambiguous (often one task's Out time matches the next task's In time).
    - The worker writes in 24-hour time in digit boxes: e.g. '07:30' = 07:30 AM, '10:30' = 10:30 AM, '11:30' = 11:30 AM, '13:00' = 01:00 PM, '13:30' = 01:30 PM, '14:30' = 02:30 PM, '16:30' = 04:30 PM.
    - Always convert extracted times to standard 12-hour AM/PM format (e.g. '07:30 AM', '01:00 PM').
 
 3. ROW EXTRACTION:
    - MT packets have Line 1 and Line 2 per task code for split shifts.
-   - ONLY extract rows where the worker wrote a date, time in, time out, or checked lunch/break/NA.
+   - ONLY extract rows where the worker wrote a date, time in, time out, note, or checked lunch/break/NA.
    - Ignore completely blank lines where nothing was written.
+   - If the worker wrote a margin or line note (e.g. 'CUT only', 'Cut Awning only'), append it to 'task' in parentheses.
+   - Inspect '10', 'Lunch', and 'N/A' checkboxes carefully for any faint pen slash or checkmark.
    - For each active row:
      - code: Task code if preprinted or written (e.g. 'F3', 'F4', 'P1', 'G2', 'E1', 'C1', 'S1').
      - line: 1 or 2.
-     - task: Clear task description.
+     - task: Clear task description (including any worker note).
      - category: Category name (e.g. 'Frame', 'Plumbing', 'Gas', 'Electrical', 'Carpentry', 'Sheet Metal', 'Shop', etc.).
-     - type: 'Build', 'Prep', or 'Other'.
-     - date: Date written (MM/DD/YY or MM/DD).
+     - type: 'Build', 'Outfitting', or 'Reconditioning'.
+     - date: Date written ('MM/DD' or 'MM/DD/YY' only if year is visibly written).
      - time_in: 12-hour format with AM/PM (e.g. '07:30 AM', '11:30 AM').
-     - time_out: 12-hour format with AM/PM (e.g. '10:30 AM', '01:00 PM').
+     - time_out: 12-hour format with AM/PM (e.g. '10:30 AM', '01:00 PM'), or "" if blank/unreadable.
      - duration: Elapsed time formatted as 'H:MM:SS' (e.g. '3:00:00', '1:30:00').
      - cart_id: Cart ID for this row (e.g. 'FC129', 'FC127', 'Shop').
      - is_na: true if N/A checkbox is checked.
@@ -1200,7 +1245,7 @@ Return JSON strictly matching this schema:
 """
 
     models_to_try = [target_model]
-    for alt in ["gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]:
+    for alt in config.SUPPORTED_GEMINI_MODELS:
         if alt not in models_to_try:
             models_to_try.append(alt)
 
@@ -1210,13 +1255,20 @@ Return JSON strictly matching this schema:
 
     for m in models_to_try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={key}"
+        gen_cfg = {
+            "response_mime_type": "application/json",
+            "temperature": 0.0
+        }
+        if "gemini-3" in m:
+            gen_cfg["thinkingConfig"] = {"thinkingLevel": "LOW"}
+
         payload = {
             "contents": [
                 {
                     "parts": [
                         {
                             "inline_data": {
-                                "mime_type": "image/jpeg",
+                                "mime_type": "image/png",
                                 "data": b64_image
                             }
                         },
@@ -1226,19 +1278,38 @@ Return JSON strictly matching this schema:
                     ]
                 }
             ],
-            "generationConfig": {
-                "response_mime_type": "application/json",
-                "temperature": 0.1
-            }
+            "generationConfig": gen_cfg
         }
 
         try:
-            resp = requests.post(url, json=payload, timeout=28)
-            if resp.status_code == 200:
+            resp = None
+            for attempt in range(3):
+                resp = requests.post(url, json=payload, timeout=50)
+                if resp.status_code not in (429, 500, 502, 503, 504) or attempt == 2:
+                    break
+                time.sleep(1.5 * (attempt + 1))
+
+            if resp is not None and resp.status_code == 200:
                 resp_json = resp.json()
-                raw_text = resp_json["candidates"][0]["content"]["parts"][0]["text"]
-                data = json.loads(raw_text)
+                candidates = resp_json.get("candidates") if isinstance(resp_json, dict) else None
+                first_cand = candidates[0] if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict) else {}
+                content = first_cand.get("content") if isinstance(first_cand.get("content"), dict) else {}
+                parts = content.get("parts") if isinstance(content.get("parts"), list) else []
+                first_part = parts[0] if parts and isinstance(parts[0], dict) else {}
+                raw_text = first_part.get("text")
+                if not isinstance(raw_text, str) or not raw_text.strip():
+                    last_error = f"Empty or null OCR text from {m}"
+                    print(f"[Gemini Vision] Model {m} returned empty text, trying next fallback...")
+                    continue
+                parsed = json.loads(raw_text)
+                if isinstance(parsed, list):
+                    parsed = parsed[0] if parsed and isinstance(parsed[0], dict) else {}
+                data = parsed if isinstance(parsed, dict) else {}
                 used_model = m
+                if used_model != target_model:
+                    print(f"[Gemini Vision] Primary model {target_model} failed ({last_error}); used fallback model {used_model}")
+                else:
+                    print(f"[Gemini Vision] Extracted page using {used_model}")
                 break
             else:
                 last_error = f"HTTP {resp.status_code}: {resp.text}"
@@ -1250,11 +1321,11 @@ Return JSON strictly matching this schema:
     if data is None:
         raise RuntimeError(f"Gemini Cloud Vision failed: {last_error}")
 
-    worker_name = match_worker_name(data.get("worker_name", "")) or ctx_worker or ""
-    date_val = data.get("date", "") or ctx_date or datetime.now().strftime("%m/%d/%y")
-    cart_id = normalize_cart_token(data.get("cart_id", "")) or ctx_cart or ""
+    worker_name = match_worker_name(str(data.get("worker_name") or "")) or ctx_worker or ""
+    date_val = str(data.get("date") or "").strip() or ctx_date or datetime.now().strftime("%m/%d/%y")
+    cart_id = normalize_cart_token(str(data.get("cart_id") or "")) or ctx_cart or ""
     is_mt_sheet = bool(data.get("is_mt_sheet", True))
-    page_info = data.get("page_info", "Page 1 of 1")
+    page_info = str(data.get("page_info") or "Page 1 of 1")
 
     if worker_name and not context.get("worker_name"):
         context["worker_name"] = worker_name
@@ -1263,54 +1334,92 @@ Return JSON strictly matching this schema:
     if date_val and not context.get("date"):
         context["date"] = date_val
 
-    raw_rows = data.get("rows", [])
+    raw_rows = data.get("rows") or []
     processed_rows = []
 
+    codes_db = config.get_codes_db()
+    code_meta_map = {}
+    for code_list in [codes_db.get("mt_codes", []), codes_db.get("ot_codes", []), codes_db.get("rt_codes", [])]:
+        for c_item in code_list:
+            if isinstance(c_item, dict) and c_item.get("code"):
+                code_meta_map[str(c_item["code"]).strip().upper()] = c_item
+
+    def _normalize_row_type(raw_type: str, fallback: str = "Build") -> str:
+        val = str(raw_type or "").strip().lower()
+        if not val:
+            return fallback
+        if "recond" in val or "repair" in val:
+            return "Reconditioning"
+        if "outfit" in val or "prep" in val or "other" in val:
+            return "Outfitting"
+        if "build" in val:
+            return "Build"
+        return fallback
+
+    def _standardize_cloud_time(t_raw):
+        if t_raw is None:
+            return ""
+        s = str(t_raw).strip()
+        if not s or s.upper() in {"N/A", "NA", "NONE", "NULL", "-", "--", "?"}:
+            return ""
+        s_norm = re.sub(r'\b([ap])\.?\s*m\.?\b', lambda m: f"{m.group(1).upper()}M", s, flags=re.IGNORECASE)
+        m = re.match(r'^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?$', s_norm, re.IGNORECASE)
+        if m:
+            h = int(m.group(1))
+            mins = int(m.group(2) or 0)
+            period = (m.group(3) or "").upper()
+            if h > 23 or mins > 59:
+                return s
+            if not period:
+                period = "PM" if (1 <= h <= 5 or h == 12) else "AM"
+            if h == 0:
+                h = 12
+                period = "AM"
+            elif 13 <= h <= 23:
+                h = h - 12
+                period = "PM"
+            return f"{h:02d}:{mins:02d} {period}"
+        return s
+
     for r in raw_rows:
-        row_cart = normalize_cart_token(r.get("cart_id", ""), default_cart=cart_id)
-        row_date = r.get("date", "").strip() or date_val
-        t_in = r.get("time_in", "").strip()
-        t_out = r.get("time_out", "").strip()
-
-        def _standardize_cloud_time(t_raw):
-            if not t_raw:
-                return ""
-            s = str(t_raw).strip()
-            m = re.match(r'^(\d{1,2}):(\d{2})\s*(AM|PM)?$', s, re.IGNORECASE)
-            if m:
-                h = int(m.group(1))
-                mins = int(m.group(2))
-                period = (m.group(3) or "").upper()
-                if not period:
-                    period = "PM" if (1 <= h <= 5 or h == 12) else "AM"
-                if 13 <= h <= 23:
-                    h = h - 12
-                    period = "PM"
-                return f"{h:02d}:{mins:02d} {period}"
-            return s
-
-        t_in = _standardize_cloud_time(t_in)
-        t_out = _standardize_cloud_time(t_out)
+        if not isinstance(r, dict):
+            continue
+        row_cart = normalize_cart_token(str(r.get("cart_id") or ""), default_cart=cart_id)
+        row_date = str(r.get("date") or "").strip() or date_val
+        t_in = _standardize_cloud_time(r.get("time_in"))
+        t_out = _standardize_cloud_time(r.get("time_out"))
 
         if t_in and t_out:
             calc_dur = calculate_time_duration(t_in, t_out)
         else:
-            calc_dur = r.get("duration", "0:00:00")
+            calc_dur = str(r.get("duration") or "0:00:00").strip() or "0:00:00"
 
         is_na = bool(r.get("is_na", False))
         is_partial = bool(r.get("is_partial", False) or (t_in and not t_out) or (t_out and not t_in))
         
         status = "na" if is_na else ("needs_review" if is_partial else "completed")
-        review_reason = r.get("review_reason", "")
+        review_reason = str(r.get("review_reason") or "").strip()
         if is_partial and not review_reason:
             review_reason = "Missing Time Out" if (t_in and not t_out) else "Missing Time In"
 
+        try:
+            line_num = int(r.get("line") or 1)
+        except (TypeError, ValueError):
+            line_num = 1
+
+        code_val = str(r.get("code") or "").strip().upper()
+        code_meta = code_meta_map.get(code_val, {})
+        task_val = str(r.get("task") or "").strip() or str(code_meta.get("task") or "").strip()
+        cat_val = str(r.get("category") or "").strip() or str(code_meta.get("category") or "").strip()
+        type_fallback = _normalize_row_type(code_meta.get("type"), "Build")
+        type_val = _normalize_row_type(r.get("type"), type_fallback)
+
         processed_rows.append({
-            "code": r.get("code", "").upper(),
-            "line": int(r.get("line", 1)),
-            "task": r.get("task", ""),
-            "category": r.get("category", ""),
-            "type": r.get("type", "Build"),
+            "code": code_val,
+            "line": line_num,
+            "task": task_val,
+            "category": cat_val,
+            "type": type_val,
             "date": row_date,
             "time_in": t_in,
             "time_out": t_out,
@@ -1325,6 +1434,16 @@ Return JSON strictly matching this schema:
             "status": status
         })
 
+    flag_suspicious_rows(processed_rows)
+
+    checked_box_count = 0
+    if processed_rows:
+        try:
+            cv_preview = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+            checked_box_count = sum(1 for c in detect_checkboxes(cv_preview) if c.get("is_checked"))
+        except Exception:
+            checked_box_count = 0
+
     fields = {
         "worker_name": worker_name,
         "date": date_val,
@@ -1333,7 +1452,14 @@ Return JSON strictly matching this schema:
         "raw_text": f"--- Google Gemini Cloud Vision ({used_model}) ---\n" + json.dumps(data, indent=2)
     }
 
-    return {
+    used_fallback_model = (used_model != target_model)
+    engine_label = (
+        f"Gemini Cloud Vision ({used_model} - Fallback from {target_model})"
+        if used_fallback_model
+        else f"Gemini Cloud Vision ({used_model})"
+    )
+
+    result_payload = {
         "status": "success",
         "worker_name": worker_name,
         "date": date_val,
@@ -1345,10 +1471,18 @@ Return JSON strictly matching this schema:
         "all_codes": processed_rows,
         "fields": fields,
         "lines": [],
-        "checkbox_count": 0,
+        "checkbox_count": checked_box_count,
         "raw_text": fields["raw_text"],
-        "engine": f"Gemini Cloud Vision ({used_model})"
+        "engine": engine_label,
+        "used_model": used_model,
+        "requested_model": target_model,
+        "used_fallback": used_fallback_model,
     }
+    if used_fallback_model:
+        result_payload["cloud_warning"] = (
+            f"Primary model ({target_model}) failed ({str(last_error or 'error')[:90]}); used fallback model ({used_model})."
+        )
+    return result_payload
 
 def process_document_ocr(image_path: str, context: dict = None) -> dict:
     """

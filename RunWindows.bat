@@ -105,20 +105,28 @@ pause
 exit /b 1
 
 :run_app
-:: Check for Microsoft Visual C++ Redistributable (required by onnxruntime for rapidocr)
-if not exist "%SystemRoot%\System32\vcruntime140_1.dll" (
-    echo ======================================================================
-    echo   [SETUP] Installing Microsoft Visual C++ Runtime for AI OCR engine...
-    echo   (If Windows asks 'Do you want to allow this app...', click YES)
-    echo ======================================================================
-    curl.exe -f -s -L -o "%TEMP%\vc_redist.x64.exe" "https://aka.ms/vs/17/release/vc_redist.x64.exe" 2>nul
-    if exist "%TEMP%\vc_redist.x64.exe" (
-        powershell -NoProfile -Command "Start-Process -FilePath '%TEMP%\vc_redist.x64.exe' -ArgumentList '/install /passive /norestart' -Verb RunAs -Wait" 2>nul
-        if not exist "%SystemRoot%\System32\vcruntime140_1.dll" (
-            "%TEMP%\vc_redist.x64.exe" /install /passive /norestart
-        )
-        del "%TEMP%\vc_redist.x64.exe" >nul 2>nul
+:: Visual C++ Runtime and Python dependencies are verified in launcher.py.
+:: Prefer pythonw.exe / pyw so the Command Prompt closes immediately while the app runs cleanly.
+set "PYW_CMD="
+if "%PY_CMD%"=="py -3" (
+    pyw -3 -c "import sys" >nul 2>nul
+    if !errorlevel! equ 0 (
+        set "PYW_CMD=pyw -3"
     )
+)
+
+if not defined PYW_CMD (
+    for /f "delims=" %%W in ('%PY_CMD% -c "import sys, pathlib; p = pathlib.Path(sys.executable).with_name('pythonw.exe'); print(p if p.exists() else '')" 2^>nul') do set "PYW_CMD=%%W"
+)
+
+if defined PYW_CMD (
+    echo [LAUNCH] Starting AFCR Timesheet Automation in background...
+    if "%PYW_CMD%"=="pyw -3" (
+        start "" pyw -3 "%~dp0launcher.py"
+    ) else (
+        start "" "%PYW_CMD%" "%~dp0launcher.py"
+    )
+    exit /b 0
 )
 
 echo [LAUNCH] Starting launcher with: %PY_CMD%

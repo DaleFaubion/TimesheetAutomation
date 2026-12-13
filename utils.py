@@ -78,6 +78,9 @@ def parse_time_minutes(time_str: str):
     is_am = "am" in s
     clean = re.sub(r'[a-z]', '', s)
     
+    if not clean:
+        return None
+
     hours, minutes = 0, 0
     if ":" in clean:
         parts = clean.split(":")
@@ -105,11 +108,17 @@ def parse_time_minutes(time_str: str):
     else:
         return None
 
+    if minutes < 0 or minutes > 59 or hours < 0 or hours > 23:
+        return None
+
     if is_pm and hours < 12:
         hours += 12
     elif is_am and hours == 12:
         hours = 0
-        
+
+    if hours < 0 or hours > 23:
+        return None
+
     return hours * 60 + minutes
 
 def calculate_time_duration(time_in_str: str, time_out_str: str) -> str:
@@ -123,7 +132,7 @@ def calculate_time_duration(time_in_str: str, time_out_str: str) -> str:
         return "0:00:00"
 
     diff = out_min - in_min
-    if diff <= 0 and out_min < 720:
+    if diff < 0 and out_min < 720:
         out_min += 720
         diff = out_min - in_min
 

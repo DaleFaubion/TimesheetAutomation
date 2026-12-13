@@ -92,6 +92,16 @@ DEFAULT_WORKER_ROSTER = [
     "Ramon", "Sam", "Mario", "Antonio"
 ]
 
+DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
+SUPPORTED_GEMINI_MODELS = [
+    "gemini-4-hydrogen",
+    "gemini-3-flash-preview",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-flash-lite-latest",
+]
+
+
 def get_settings() -> dict:
     import json
     default_settings = {
@@ -101,7 +111,7 @@ def get_settings() -> dict:
         "has_credentials": GOOGLE_CREDENTIALS_PATH.exists(),
         "ocr_engine_type": "cloud",
         "gemini_api_key": "",
-        "gemini_model": "gemini-flash-lite-latest"
+        "gemini_model": DEFAULT_GEMINI_MODEL
     }
     # 1. Read base settings.json
     if SETTINGS_FILE.exists():
@@ -120,8 +130,8 @@ def get_settings() -> dict:
         except Exception:
             pass
 
-    if default_settings.get("gemini_model") not in ["gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]:
-        default_settings["gemini_model"] = "gemini-flash-lite-latest"
+    if default_settings.get("gemini_model") not in SUPPORTED_GEMINI_MODELS:
+        default_settings["gemini_model"] = DEFAULT_GEMINI_MODEL
     default_settings["has_credentials"] = GOOGLE_CREDENTIALS_PATH.exists()
     return default_settings
 

@@ -1,5 +1,6 @@
 import sys
 import os
+import subprocess
 from pathlib import Path
 import config
 
@@ -19,6 +20,7 @@ def create_desktop_shortcut():
     $Shortcut = $WshShell.CreateShortcut('{shortcut_path}')
     $Shortcut.TargetPath = '{bat_target}'
     $Shortcut.WorkingDirectory = '{project_dir}'
+    $Shortcut.WindowStyle = 7
     $Shortcut.Description = 'AFCR Timesheet and Document OCR Web App'
     {icon_line}
     $Shortcut.Save()
@@ -27,7 +29,15 @@ def create_desktop_shortcut():
     ps_file = project_dir / "_temp_shortcut.ps1"
     try:
         ps_file.write_text(ps_script, encoding="utf-8")
-        os.system(f'powershell -ExecutionPolicy Bypass -NoProfile -File "{ps_file}"')
+        kwargs = {}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        subprocess.run(
+            ["powershell", "-ExecutionPolicy", "Bypass", "-NoProfile", "-File", str(ps_file)],
+            check=False,
+            capture_output=True,
+            **kwargs,
+        )
     finally:
         if ps_file.exists():
             ps_file.unlink()

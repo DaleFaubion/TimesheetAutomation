@@ -17,6 +17,13 @@ REPO_OWNER = "DaleFaubion"
 REPO_NAME = "TimesheetAutomation"
 BASE_DIR = Path(__file__).resolve().parent
 
+
+def _no_window_kwargs() -> dict:
+    """Suppresses console windows when updater runs under pythonw.exe on Windows."""
+    if sys.platform == "win32" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    return {}
+
 def get_current_version() -> str:
     """Returns the installed application version string."""
     return APP_VERSION
@@ -80,7 +87,7 @@ def backup_user_settings() -> dict:
     if git_dir.exists():
         try:
             subprocess.run([git_bin, "update-index", "--assume-unchanged", "settings.json"],
-                           cwd=str(BASE_DIR), capture_output=True, timeout=5, check=False)
+                           cwd=str(BASE_DIR), capture_output=True, timeout=5, check=False, **_no_window_kwargs())
         except Exception:
             pass
 
@@ -153,20 +160,20 @@ def check_for_updates() -> dict:
         try:
             # Quick silent fetch with 5-second timeout
             subprocess.run([git_bin, "fetch", "--quiet", "origin", "main"],
-                           cwd=str(BASE_DIR), timeout=6, check=False)
+                           cwd=str(BASE_DIR), timeout=6, check=False, **_no_window_kwargs())
 
             head_sha = subprocess.run([git_bin, "rev-parse", "HEAD"],
-                                     cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3).stdout.strip()
+                                     cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3, **_no_window_kwargs()).stdout.strip()
             origin_sha = subprocess.run([git_bin, "rev-parse", "origin/main"],
-                                       cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3).stdout.strip()
+                                       cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3, **_no_window_kwargs()).stdout.strip()
 
             count_res = subprocess.run([git_bin, "rev-list", "--count", "HEAD..origin/main"],
-                                       cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3)
+                                       cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3, **_no_window_kwargs())
             count = int(count_res.stdout.strip()) if count_res.returncode == 0 and count_res.stdout.strip().isdigit() else 0
 
             if count > 0:
                 msg = subprocess.run([git_bin, "log", "-1", "--pretty=format:%s", "origin/main"],
-                                     cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3).stdout.strip()
+                                     cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3, **_no_window_kwargs()).stdout.strip()
                 remote_short = origin_sha[:7] if origin_sha else "latest"
                 return {
                     "status": "update_available",
@@ -212,7 +219,7 @@ def check_for_updates() -> dict:
                 if git_dir.exists():
                     try:
                         local_sha = subprocess.run([git_bin, "rev-parse", "HEAD"],
-                                                   cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3).stdout.strip()
+                                                   cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3, **_no_window_kwargs()).stdout.strip()
                         is_newer = (remote_sha != local_sha) and bool(remote_sha and local_sha)
                     except Exception:
                         pass
@@ -260,7 +267,8 @@ def apply_update() -> dict:
             cwd=str(BASE_DIR),
             capture_output=True,
             text=True,
-            timeout=30
+            timeout=30,
+            **_no_window_kwargs(),
         )
 
         # 2. Immediately restore user settings so no config/keys are dropped
@@ -274,7 +282,8 @@ def apply_update() -> dict:
                     subprocess.run(
                         [sys.executable, "-m", "pip", "install", "-r", str(req_file), "--quiet"],
                         check=False,
-                        timeout=35
+                        timeout=35,
+                        **_no_window_kwargs(),
                     )
                 except Exception:
                     pass
@@ -291,7 +300,8 @@ def apply_update() -> dict:
                 cwd=str(BASE_DIR),
                 capture_output=True,
                 text=True,
-                timeout=30
+                timeout=30,
+                **_no_window_kwargs(),
             )
             restore_user_settings(saved_settings)
             if retry.returncode == 0:

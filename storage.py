@@ -3,6 +3,8 @@ import json
 import os
 import shutil
 import re
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 import openpyxl
@@ -11,6 +13,113 @@ from openpyxl.utils import get_column_letter
 
 import config
 import utils
+
+_SHEETS_LOCK = threading.RLock()
+_SPREADSHEET_CACHE_TTL = 60.0
+_TAB_VALUES_CACHE_TTL = 20.0
+_sheets_cache = {
+    "signature": None,
+    "client": None,
+    "spreadsheet": None,
+    "spreadsheet_ts": 0.0,
+    "worksheets_map": None,
+    "worksheets_ts": 0.0,
+    "tab_values": {},  # tab_title -> (timestamp, list[list[str]])
+}
+
+
+def invalidate_sheets_cache(clear_client: bool = False):
+    """Clears cached Google Sheets worksheet data (and optionally client/handle)."""
+    with _SHEETS_LOCK:
+        _sheets_cache["tab_values"] = {}
+        _sheets_cache["worksheets_map"] = None
+        _sheets_cache["worksheets_ts"] = 0.0
+        if clear_client:
+            _sheets_cache["signature"] = None
+            _sheets_cache["client"] = None
+            _sheets_cache["spreadsheet"] = None
+            _sheets_cache["spreadsheet_ts"] = 0.0
+
+
+def _get_sheets_auth_signature(settings: dict) -> tuple:
+    """Computes a lightweight signature to auto-invalidate cache on auth/config changes."""
+    oauth_mtime = config.OAUTH_TOKEN_PATH.stat().st_mtime if config.OAUTH_TOKEN_PATH.exists() else 0.0
+    creds_mtime = config.GOOGLE_CREDENTIALS_PATH.stat().st_mtime if config.GOOGLE_CREDENTIALS_PATH.exists() else 0.0
+    return (
+        bool(settings.get("google_sheets_enabled", True)),
+        str(settings.get("google_sheet_id_or_url") or "").strip(),
+        str(settings.get("google_sheet_title") or "").strip(),
+        oauth_mtime,
+        creds_mtime,
+    )
+
+
+def _get_spreadsheet_cached(settings: dict = None):
+    """Returns a cached (gc, sh) tuple for the configured spreadsheet within TTL."""
+    if settings is None:
+        settings = config.get_settings()
+    sig = _get_sheets_auth_signature(settings)
+    now = time.monotonic()
+
+    with _SHEETS_LOCK:
+        if (
+            _sheets_cache["signature"] == sig
+            and _sheets_cache["client"] is not None
+            and _sheets_cache["spreadsheet"] is not None
+            and (now - _sheets_cache["spreadsheet_ts"]) < _SPREADSHEET_CACHE_TTL
+        ):
+            return _sheets_cache["client"], _sheets_cache["spreadsheet"]
+
+    gc = _get_gspread_client()
+    sh = _open_google_spreadsheet(gc, settings)
+    with _SHEETS_LOCK:
+        if _sheets_cache["signature"] != sig:
+            _sheets_cache["tab_values"] = {}
+            _sheets_cache["worksheets_map"] = None
+            _sheets_cache["worksheets_ts"] = 0.0
+        _sheets_cache["signature"] = sig
+        _sheets_cache["client"] = gc
+        _sheets_cache["spreadsheet"] = sh
+        _sheets_cache["spreadsheet_ts"] = time.monotonic()
+    return gc, sh
+
+
+def _get_worksheets_map_cached(sh) -> dict:
+    """Returns a {title: worksheet} mapping with short TTL."""
+    now = time.monotonic()
+    with _SHEETS_LOCK:
+        if (
+            _sheets_cache["spreadsheet"] is sh
+            and _sheets_cache["worksheets_map"] is not None
+            and (now - _sheets_cache["worksheets_ts"]) < _SPREADSHEET_CACHE_TTL
+        ):
+            return _sheets_cache["worksheets_map"]
+
+    ws_map = {w.title: w for w in sh.worksheets()}
+    with _SHEETS_LOCK:
+        if _sheets_cache["spreadsheet"] is sh:
+            _sheets_cache["worksheets_map"] = ws_map
+            _sheets_cache["worksheets_ts"] = time.monotonic()
+    return ws_map
+
+
+def _get_cached_tab_values(tab_name: str, settings: dict):
+    sig = _get_sheets_auth_signature(settings)
+    now = time.monotonic()
+    with _SHEETS_LOCK:
+        if _sheets_cache["signature"] != sig:
+            return None
+        entry = _sheets_cache["tab_values"].get(tab_name)
+        if entry and (now - entry[0]) < _TAB_VALUES_CACHE_TTL:
+            return entry[1]
+    return None
+
+
+def _set_cached_tab_values(tab_name: str, vals: list, settings: dict):
+    sig = _get_sheets_auth_signature(settings)
+    with _SHEETS_LOCK:
+        if _sheets_cache["signature"] == sig:
+            _sheets_cache["tab_values"][tab_name] = (time.monotonic(), vals)
 
 STANDARD_HEADERS = [
     "Name",
@@ -99,6 +208,55 @@ def ensure_workbook():
         except Exception as e:
             print(f"[Notice] Could not initialize Excel file: {e}")
 
+def export_live_excel_workbook() -> Path:
+    """
+    Generates an up-to-date multi-tab Excel workbook from live data
+    (Google Sheets primary, or local CSV fallback). Writes to
+    config.EXCEL_FC_WORKBOOK_PATH, or a timestamped fallback in EXPORTS_DIR
+    if the main workbook is currently locked open in Excel.
+    """
+    ensure_workbook()
+    wb = openpyxl.Workbook()
+    default_sheet = wb.active
+    wb.remove(default_sheet)
+
+    cart_tabs = config.get_cart_tabs()
+    summaries = get_all_cart_summaries()
+    seen = set()
+    ordered_tabs = []
+    for t in list(cart_tabs) + [s["cart_id"] for s in summaries if s.get("cart_id")]:
+        norm = normalize_cart_tab(t)
+        if norm not in seen:
+            seen.add(norm)
+            ordered_tabs.append(norm)
+
+    for tab_name in ordered_tabs:
+        ws = init_cart_worksheet(wb, tab_name)
+        cart_info = get_cart_data(tab_name)
+        for r in cart_info.get("rows", []):
+            ws.append([
+                r.get("name", ""),
+                r.get("task", ""),
+                r.get("category", ""),
+                r.get("type", "Build"),
+                r.get("code", ""),
+                r.get("date", ""),
+                r.get("time_in", ""),
+                r.get("time_out", ""),
+                r.get("task_total", ""),
+            ])
+
+    target_path = config.EXCEL_FC_WORKBOOK_PATH
+    try:
+        wb.save(target_path)
+        return target_path
+    except Exception:
+        config.EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        fallback = config.EXPORTS_DIR / f"FC_TIMES_Export_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+        wb.save(fallback)
+        return fallback
+
+
 def init_cart_worksheet(wb, tab_name: str):
     """Initializes an Excel worksheet with standard AFCR headers and formatting."""
     ws = wb.create_sheet(title=tab_name)
@@ -153,13 +311,14 @@ def save_submission(record: dict) -> dict:
 
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     submission_id = f"AFCR-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-    source = record.get("source", "Office Scanner")
-    image_name = record.get("image_name", "")
-    worker_name = record.get("worker_name", "").strip() or "Unknown Worker"
-    date_val = record.get("date", "").strip() or datetime.now().strftime("%m/%d/%y")
+    source = str(record.get("source") or "Office Scanner").strip() or "Office Scanner"
+    image_name = str(record.get("image_name") or "").strip()
+    worker_name = str(record.get("worker_name") or "").strip() or "Unknown Worker"
+    date_val = str(record.get("date") or "").strip() or datetime.now().strftime("%m/%d/%y")
 
     # If payload contains structured multi-rows
-    rows = record.get("rows", [])
+    raw_rows = record.get("rows")
+    rows = [r for r in raw_rows if isinstance(r, dict)] if isinstance(raw_rows, list) else []
     if not rows:
         single_task = record.get("notes") or record.get("task") or "Timesheet Entry"
         single_cart = record.get("cart_id") or (config.get_cart_tabs()[0] if config.get_cart_tabs() else "Shop")
@@ -187,12 +346,12 @@ def save_submission(record: dict) -> dict:
     # Validate and normalize rows
     validated_rows = []
     for idx, item in enumerate(rows):
-        t_in = str(item.get("time_in", "")).strip()
-        t_out = str(item.get("time_out", "")).strip()
+        t_in = str(item.get("time_in") or "").strip()
+        t_out = str(item.get("time_out") or "").strip()
 
         # If time_out is missing, check if next row has time_in
         if not t_out and idx + 1 < len(rows):
-            next_in = str(rows[idx + 1].get("time_in", "")).strip()
+            next_in = str(rows[idx + 1].get("time_in") or "").strip()
             if next_in:
                 t_out = next_in
 
@@ -204,7 +363,7 @@ def save_submission(record: dict) -> dict:
 
         # If time_out is still missing, calculate from duration or default
         if not t_out and t_in:
-            dur = str(item.get("duration", "")).strip()
+            dur = str(item.get("duration") or "").strip()
             in_min = utils.parse_time_minutes(t_in)
             if in_min is not None and dur and dur != "0:00:00":
                 dur_min = utils.parse_time_minutes(dur)
@@ -221,15 +380,15 @@ def save_submission(record: dict) -> dict:
         # Calculate exact duration
         dur_final = utils.calculate_time_duration(t_in, t_out)
         
-        code_val = str(item.get("code", "")).strip().upper()
+        code_val = str(item.get("code") or "").strip().upper()
         meta = code_meta_map.get(code_val, {})
         
-        task_name = str(item.get("task", "")).strip() or meta.get("task") or "General Work"
-        category = str(item.get("category", "")).strip() or meta.get("category") or "Misc."
-        build_type = str(item.get("type", "")).strip() or meta.get("type") or "Build"
+        task_name = str(item.get("task") or "").strip() or meta.get("task") or "General Work"
+        category = str(item.get("category") or "").strip() or meta.get("category") or "Misc."
+        build_type = str(item.get("type") or "").strip() or meta.get("type") or "Build"
 
-        row_cart = str(item.get("cart_id", "")).strip() or str(record.get("cart_id", "")).strip() or "Shop"
-        row_date = str(item.get("date", "")).strip() or date_val
+        row_cart = str(item.get("cart_id") or "").strip() or str(record.get("cart_id") or "").strip() or "Shop"
+        row_date = str(item.get("date") or "").strip() or date_val
 
         v_item = {
             "task": task_name,
@@ -305,6 +464,7 @@ def _get_gspread_client():
     ]
 
     # 1. Try OAuth token first
+    oauth_err = None
     if config.OAUTH_TOKEN_PATH.exists():
         try:
             token_data = json.loads(config.OAUTH_TOKEN_PATH.read_text(encoding='utf-8'))
@@ -322,11 +482,17 @@ def _get_gspread_client():
                 config.OAUTH_TOKEN_PATH.write_text(json.dumps(token_data, indent=2), encoding='utf-8')
             return gspread.authorize(creds)
         except Exception as e:
+            oauth_err = str(e)
             print(f"[OAuth] Token auth failed, falling back to service account: {e}")
 
     # 2. Fall back to service account JSON
     if config.GOOGLE_CREDENTIALS_PATH.exists():
         return gspread.service_account(filename=str(config.GOOGLE_CREDENTIALS_PATH))
+
+    if oauth_err:
+        if "invalid_grant" in oauth_err.lower() or "expired" in oauth_err.lower() or "revoked" in oauth_err.lower():
+            raise RuntimeError("Google sign-in expired (invalid_grant). Click Reconnect Google to sign in again.")
+        raise RuntimeError(f"Google OAuth error: {oauth_err}")
 
     raise Exception("No Google credentials found. Please connect your Google account in Settings.")
 
@@ -337,8 +503,8 @@ def _open_google_spreadsheet(gc, settings: dict = None):
     """
     if settings is None:
         settings = config.get_settings()
-    sheet_id_or_url = settings.get("google_sheet_id_or_url", "").strip()
-    sheet_title = settings.get("google_sheet_title", "").strip() or "FC TIMES_ FC121-130"
+    sheet_id_or_url = str(settings.get("google_sheet_id_or_url") or "").strip()
+    sheet_title = str(settings.get("google_sheet_title") or "").strip() or "FC TIMES_ FC121-130"
 
     # 1. Open by URL if provided
     if sheet_id_or_url:
@@ -389,8 +555,7 @@ def sync_submission_to_google_sheets(worker_name: str, date_val: str, rows: list
         }
 
     try:
-        gc = _get_gspread_client()
-        sh = _open_google_spreadsheet(gc, settings)
+        gc, sh = _get_spreadsheet_cached(settings)
 
         # Group rows by cart tab
         rows_by_tab = {}
@@ -402,14 +567,14 @@ def sync_submission_to_google_sheets(worker_name: str, date_val: str, rows: list
 
             row_to_push = [
                 worker_name,
-                str(item.get("task", "")).strip() or "General Work",
-                str(item.get("category", "")).strip() or "Misc.",
-                str(item.get("type", "Build")).strip() or "Build",
-                str(item.get("code", "")).strip(),
-                str(item.get("date", date_val)).strip() or date_val,
-                str(item.get("time_in", "")).strip(),
-                str(item.get("time_out", "")).strip(),
-                str(item.get("duration", "")).strip()
+                str(item.get("task") or "").strip() or "General Work",
+                str(item.get("category") or "").strip() or "Misc.",
+                str(item.get("type") or "Build").strip() or "Build",
+                str(item.get("code") or "").strip(),
+                str(item.get("date") or date_val).strip() or date_val,
+                str(item.get("time_in") or "").strip(),
+                str(item.get("time_out") or "").strip(),
+                str(item.get("duration") or "").strip()
             ]
             rows_by_tab[tab_name].append(row_to_push)
 
@@ -437,6 +602,7 @@ def sync_submission_to_google_sheets(worker_name: str, date_val: str, rows: list
             ws.append_rows(tab_rows, value_input_option='USER_ENTERED')
             tabs_pushed[tab_name] = len(tab_rows)
 
+        invalidate_sheets_cache()
         return {
             "status": "success",
             "spreadsheet_title": sh.title,
@@ -459,8 +625,7 @@ def test_google_sheets_connection() -> dict:
         }
 
     try:
-        gc = _get_gspread_client()
-        sh = _open_google_spreadsheet(gc)
+        _, sh = _get_spreadsheet_cached()
 
         worksheets = [w.title for w in sh.worksheets()]
         return {
@@ -486,13 +651,62 @@ def test_google_sheets_connection() -> dict:
 
         return {
             "connected": False,
+            "oauth_expired": ("invalid_grant" in err_msg.lower() or "expired" in err_msg.lower()),
             "error": err_msg
         }
+
+def _parse_sheet_tab_rows(all_vals: list) -> tuple[list, str]:
+    """Parses 2D worksheet values into normalized row dicts and total time string."""
+    if not all_vals:
+        return [], "0:00:00"
+
+    total_time_str = "0:00:00"
+    if len(all_vals) >= 1 and len(all_vals[0]) >= 9:
+        total_time_str = all_vals[0][8]
+
+    rows = []
+    for idx, r in enumerate(all_vals[2:], start=3):
+        if not any(r):
+            continue
+        name = r[0] if len(r) > 0 else ""
+        task = r[1] if len(r) > 1 else ""
+        category = r[2] if len(r) > 2 else ""
+        build_type = r[3] if len(r) > 3 else ""
+        code = r[4] if len(r) > 4 else ""
+        date_val = r[5] if len(r) > 5 else ""
+        time_in = r[6] if len(r) > 6 else ""
+        time_out = r[7] if len(r) > 7 else ""
+        task_total = r[8] if len(r) > 8 else ""
+
+        if not task and not time_in and not time_out and not code:
+            continue
+
+        if (not task_total or task_total == "0:00:00" or task_total.startswith("=")) and time_in and time_out:
+            task_total = utils.calculate_time_duration(time_in, time_out)
+
+        rows.append({
+            "row_idx": idx,
+            "name": name,
+            "task": task,
+            "category": category,
+            "type": build_type,
+            "code": code,
+            "date": date_val,
+            "time_in": time_in,
+            "time_out": time_out,
+            "task_total": task_total
+        })
+
+    if (not total_time_str or total_time_str == "0:00:00" or total_time_str.startswith("=") or "total" in total_time_str.lower()) and rows:
+        total_time_str = calculate_rows_total_time(rows)
+
+    return rows, total_time_str
+
 
 def get_cart_data(cart_id: str) -> dict:
     """
     Returns the headers, rows, and total hours for a specific cart sheet tab.
-    Priority 1: Read live from Google Sheets if connected.
+    Priority 1: Read live from Google Sheets if connected (with short-TTL cache).
     Priority 2: Fall back to local CSV audit log if offline or unconfigured.
     Priority 3: Fall back to local Excel in read-only mode if available.
     """
@@ -502,62 +716,25 @@ def get_cart_data(cart_id: str) -> dict:
     settings = config.get_settings()
     if settings.get("google_sheets_enabled", True) and (config.OAUTH_TOKEN_PATH.exists() or config.GOOGLE_CREDENTIALS_PATH.exists()):
         try:
-            gc = _get_gspread_client()
-            sh = _open_google_spreadsheet(gc, settings)
-            try:
-                ws = sh.worksheet(cart_tab)
-                all_vals = ws.get_all_values()
-                if all_vals:
-                    total_time_str = "0:00:00"
-                    if len(all_vals) >= 1 and len(all_vals[0]) >= 9:
-                        total_time_str = all_vals[0][8]
+            all_vals = _get_cached_tab_values(cart_tab, settings)
+            if all_vals is None:
+                _, sh = _get_spreadsheet_cached(settings)
+                try:
+                    ws = sh.worksheet(cart_tab)
+                    all_vals = ws.get_all_values()
+                    _set_cached_tab_values(cart_tab, all_vals, settings)
+                except Exception:
+                    all_vals = None
 
-                    rows = []
-                    for idx, r in enumerate(all_vals[2:], start=3):
-                        if not any(r):
-                            continue
-                        name = r[0] if len(r) > 0 else ""
-                        task = r[1] if len(r) > 1 else ""
-                        category = r[2] if len(r) > 2 else ""
-                        build_type = r[3] if len(r) > 3 else ""
-                        code = r[4] if len(r) > 4 else ""
-                        date_val = r[5] if len(r) > 5 else ""
-                        time_in = r[6] if len(r) > 6 else ""
-                        time_out = r[7] if len(r) > 7 else ""
-                        task_total = r[8] if len(r) > 8 else ""
-
-                        if not task and not time_in and not time_out and not code:
-                            continue
-
-                        # Dynamic duration calculation if missing
-                        if (not task_total or task_total == "0:00:00" or task_total.startswith("=")) and time_in and time_out:
-                            task_total = utils.calculate_time_duration(time_in, time_out)
-
-                        rows.append({
-                            "row_idx": idx,
-                            "name": name,
-                            "task": task,
-                            "category": category,
-                            "type": build_type,
-                            "code": code,
-                            "date": date_val,
-                            "time_in": time_in,
-                            "time_out": time_out,
-                            "task_total": task_total
-                        })
-
-                    if (not total_time_str or total_time_str == "0:00:00" or total_time_str.startswith("=") or "total" in total_time_str.lower()) and rows:
-                        total_time_str = calculate_rows_total_time(rows)
-
-                    return {
-                        "cart_id": cart_tab,
-                        "exists": True,
-                        "total_time": total_time_str,
-                        "rows": rows,
-                        "source": "google_sheets"
-                    }
-            except Exception:
-                pass
+            if all_vals:
+                rows, total_time_str = _parse_sheet_tab_rows(all_vals)
+                return {
+                    "cart_id": cart_tab,
+                    "exists": True,
+                    "total_time": total_time_str,
+                    "rows": rows,
+                    "source": "google_sheets"
+                }
         except Exception as e:
             print(f"[Google Sheets Cart Read Notice] {e}")
 
@@ -673,6 +850,43 @@ def calculate_rows_total_time(rows: list) -> str:
     secs = total_seconds % 60
     return f"{hrs}:{mins:02d}:{secs:02d}"
 
+def _fetch_all_tab_values_batched(sh, tab_names: list, available_worksheets: dict, settings: dict) -> dict:
+    """Fetches all existing cart tab ranges in 1 Google Sheets batch API call."""
+    existing_tabs = [t for t in tab_names if t in available_worksheets]
+    results = {}
+    missing_for_batch = []
+
+    for tab in existing_tabs:
+        cached = _get_cached_tab_values(tab, settings)
+        if cached is not None:
+            results[tab] = cached
+        else:
+            missing_for_batch.append(tab)
+
+    if not missing_for_batch:
+        return results
+
+    if hasattr(sh, "values_batch_get"):
+        try:
+            ranges = [f"'{t.replace(chr(39), chr(39)*2)}'!A:I" for t in missing_for_batch]
+            resp = sh.values_batch_get(ranges)
+            value_ranges = resp.get("valueRanges", []) if isinstance(resp, dict) else []
+            if len(value_ranges) == len(missing_for_batch):
+                for tab, vr in zip(missing_for_batch, value_ranges):
+                    vals = vr.get("values", []) if isinstance(vr, dict) else []
+                    results[tab] = vals
+                    _set_cached_tab_values(tab, vals, settings)
+                return results
+        except Exception as e:
+            print(f"[Google Sheets Batch Read Notice] {e}")
+
+    for tab in missing_for_batch:
+        vals = available_worksheets[tab].get_all_values()
+        results[tab] = vals
+        _set_cached_tab_values(tab, vals, settings)
+    return results
+
+
 def get_all_cart_summaries() -> list:
     """Returns summaries of all cart tabs (number of tasks, total time)."""
     cart_tabs = config.get_cart_tabs()
@@ -683,29 +897,23 @@ def get_all_cart_summaries() -> list:
     sh = None
     if settings.get("google_sheets_enabled", True) and (config.OAUTH_TOKEN_PATH.exists() or config.GOOGLE_CREDENTIALS_PATH.exists()):
         try:
-            gc = _get_gspread_client()
-            sh = _open_google_spreadsheet(gc, settings)
+            _, sh = _get_spreadsheet_cached(settings)
         except Exception:
             sh = None
 
     if sh:
         try:
-            available_worksheets = {w.title: w for w in sh.worksheets()}
-            for tab_name in cart_tabs:
-                norm_tab = normalize_cart_tab(tab_name)
-                if norm_tab in available_worksheets:
-                    ws = available_worksheets[norm_tab]
-                    vals = ws.get_all_values()
-                    count = max(0, len(vals) - 2) if len(vals) >= 2 else 0
-                    total_time = "0:00:00"
-                    if len(vals) >= 1 and len(vals[0]) >= 9:
-                        total_time = vals[0][8]
-                    if not total_time or total_time.startswith("="):
-                        data_rows = [{"task_total": r[8]} for r in vals[2:] if len(r) >= 9]
-                        total_time = calculate_rows_total_time(data_rows)
+            available_worksheets = _get_worksheets_map_cached(sh)
+            norm_tabs = [normalize_cart_tab(t) for t in cart_tabs]
+            tab_values_map = _fetch_all_tab_values_batched(sh, norm_tabs, available_worksheets, settings)
+
+            for norm_tab in norm_tabs:
+                if norm_tab in tab_values_map:
+                    vals = tab_values_map[norm_tab]
+                    rows, total_time = _parse_sheet_tab_rows(vals)
                     summaries.append({
                         "cart_id": norm_tab,
-                        "entry_count": count,
+                        "entry_count": len(rows),
                         "total_time": total_time
                     })
                 else:
@@ -826,8 +1034,7 @@ def sync_tab_to_google_sheets(tab_name: str) -> dict:
         return {"status": "not_configured", "message": "No Google credentials found."}
 
     try:
-        gc = _get_gspread_client()
-        sh = _open_google_spreadsheet(gc, settings)
+        _, sh = _get_spreadsheet_cached(settings)
 
         norm_tab = normalize_cart_tab(tab_name)
         try:
@@ -855,6 +1062,7 @@ def sync_tab_to_google_sheets(tab_name: str) -> dict:
 
         ws.clear()
         ws.update('A1', all_values, value_input_option='USER_ENTERED')
+        invalidate_sheets_cache()
         return {"status": "success", "message": f"Tab {norm_tab} synced to Google Sheets"}
     except Exception as e:
         print(f"[Google Sheets Sync Tab Error] {e}")
@@ -889,26 +1097,25 @@ def update_cart_row(cart_id: str, row_idx: int, updated_data: dict) -> dict:
     new_cart_raw = updated_data.get("cart_id")
     new_cart_tab = normalize_cart_tab(new_cart_raw) if new_cart_raw else cart_tab
 
-    time_in = str(updated_data.get("time_in", "")).strip()
-    time_out = str(updated_data.get("time_out", "")).strip()
-    duration = str(updated_data.get("task_total", "")).strip()
+    time_in = str(updated_data.get("time_in") or "").strip()
+    time_out = str(updated_data.get("time_out") or "").strip()
+    duration = str(updated_data.get("task_total") or "").strip()
 
     if time_in and time_out:
         duration = utils.calculate_time_duration(time_in, time_out)
     elif not duration or duration == "0:00:00":
         duration = "0:00:00"
 
-    worker_name = str(updated_data.get("name", "")).strip()
-    task_name = str(updated_data.get("task", "")).strip()
-    category = str(updated_data.get("category", "")).strip() or "Misc."
-    build_type = str(updated_data.get("type", "Build")).strip() or "Build"
-    code = str(updated_data.get("code", "")).strip()
-    date_val = str(updated_data.get("date", "")).strip()
+    worker_name = str(updated_data.get("name") or "").strip()
+    task_name = str(updated_data.get("task") or "").strip()
+    category = str(updated_data.get("category") or "").strip() or "Misc."
+    build_type = str(updated_data.get("type") or "Build").strip() or "Build"
+    code = str(updated_data.get("code") or "").strip()
+    date_val = str(updated_data.get("date") or "").strip()
 
     # Update Google Sheets if connected
     try:
-        gc = _get_gspread_client()
-        sh = _open_google_spreadsheet(gc)
+        _, sh = _get_spreadsheet_cached()
         ws = sh.worksheet(cart_tab)
 
         if new_cart_tab != cart_tab:
@@ -925,6 +1132,7 @@ def update_cart_row(cart_id: str, row_idx: int, updated_data: dict) -> dict:
         else:
             # Update in place in Google Sheets
             ws.update(f'A{row_idx}:I{row_idx}', [[worker_name, task_name, category, build_type, code, date_val, time_in, time_out, duration]], value_input_option='USER_ENTERED')
+        invalidate_sheets_cache()
     except Exception as e:
         print(f"[Google Sheets Row Update Notice] {e}")
 
@@ -1071,8 +1279,7 @@ def delete_cart_row(cart_id: str, row_idx: int, row_data: dict = None) -> dict:
     settings = config.get_settings()
     if settings.get("google_sheets_enabled", True) and (config.OAUTH_TOKEN_PATH.exists() or config.GOOGLE_CREDENTIALS_PATH.exists()):
         try:
-            gc = _get_gspread_client()
-            sh = _open_google_spreadsheet(gc, settings)
+            _, sh = _get_spreadsheet_cached(settings)
             if cart_tab and cart_tab.upper() not in ["__ALL__", "ALL"]:
                 try:
                     ws = sh.worksheet(cart_tab)
@@ -1092,6 +1299,7 @@ def delete_cart_row(cart_id: str, row_idx: int, row_data: dict = None) -> dict:
 
                     if target_gs_row and 3 <= target_gs_row <= ws.row_count:
                         ws.delete_rows(target_gs_row)
+                        invalidate_sheets_cache()
                         deleted_from.append(f"Google Sheets ({cart_tab})")
                         print(f"[Google Sheets] Deleted row {target_gs_row} from {cart_tab}")
                 except Exception as ws_err:
@@ -1173,6 +1381,7 @@ def clear_cart_tab(cart_id: str) -> dict:
                     header_r1 = [f"Trailer Number: {cart_tab}", "", "", "", "", "", "", "Total Time:", "=SUM(I3:I500)"]
                     ws.clear()
                     ws.update('A1:I2', [header_r1, STANDARD_HEADERS], value_input_option='USER_ENTERED')
+                    invalidate_sheets_cache()
                     cleared_from.append("Google Sheets")
                     print(f"[Google Sheets] Cleared entries for {cart_tab}")
             except Exception:
@@ -1189,8 +1398,8 @@ def clear_cart_tab(cart_id: str) -> dict:
 
 def add_cart_row(cart_id: str, data: dict) -> dict:
     """Directly adds a single row by hand to a specific cart tab."""
-    time_in = str(data.get("time_in", "08:00 AM")).strip()
-    time_out = str(data.get("time_out", "09:00 AM")).strip()
+    time_in = str(data.get("time_in") or "08:00 AM").strip() or "08:00 AM"
+    time_out = str(data.get("time_out") or "09:00 AM").strip() or "09:00 AM"
     dur = data.get("task_total") or data.get("duration") or ""
     if time_in and time_out:
         dur = utils.calculate_time_duration(time_in, time_out)
@@ -1253,6 +1462,7 @@ def initialize_cart_with_mt_codes(cart_id: str) -> dict:
         header_row1 = [f"Trailer Number: {cart_tab}", "", "", "", "", "", "", "Total Time:", "=SUM(I3:I500)"]
         all_values = [header_row1, STANDARD_HEADERS] + rows_to_seed
         ws.update('A1', all_values, value_input_option='USER_ENTERED')
+        invalidate_sheets_cache()
     except Exception as e:
         print(f"[Init MT Codes Google Sheets Notice] {e}")
 
@@ -1306,6 +1516,7 @@ def clear_all_timesheet_entries() -> dict:
                         cleared_tabs.append(tab_title)
                 except Exception as ex:
                     print(f"[Clear Tab Error {tab_title}] {ex}")
+            invalidate_sheets_cache()
         except Exception as e:
             print(f"[Google Sheets Clear All Error] {e}")
 
