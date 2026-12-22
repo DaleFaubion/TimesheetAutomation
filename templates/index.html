@@ -18,10 +18,18 @@
         <div class="brand-subtitle">Timesheet Automation & Multi-Cart Sync Portal</div>
       </div>
     </div>
-    <div style="display: flex; gap: 12px; align-items: center;">
-      <button id="btnOpenFeedbackModal" class="btn btn-sm" style="display: flex; align-items: center; gap: 6px; font-weight: 600; background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; border-radius: 6px; cursor: pointer; padding: 6px 12px; font-size: 0.82rem; transition: all 0.2s;" title="Leave notes or feedback for Dale">
-        <span style="font-size: 0.95rem;">💬</span>
+    <div class="header-controls">
+      <button id="btnOpenFeedbackModal" class="btn-header-pill btn-header-feedback" title="Leave notes or feedback for Dale">
+        <span>💬</span>
         <span>Feedback & Notes</span>
+      </button>
+      <button id="btnOpenLogsModal" class="btn-header-pill" title="View rotating application & error logs">
+        <span>📋</span>
+        <span>App Logs</span>
+      </button>
+      <button id="btnOpenShortcutsModal" class="btn-header-pill" title="Keyboard shortcuts (?)">
+        <span>⌨️</span>
+        <span>Shortcuts</span>
       </button>
       <div id="appVersionBadge" class="header-badge" style="cursor: pointer;" title="Application Version & Auto-Updates">
         <span id="appVersionText">v{{ app_version }}</span>
@@ -32,73 +40,81 @@
         <span id="googleSheetsBadgeText">Checking Google Sheets...</span>
         <button id="btnOpenGoogleSettings" class="btn-icon-tiny" title="Google Sheets Settings">⚙️</button>
       </div>
-      <div class="header-badge">
+      <div class="header-badge" title="Local Flask Server">
         <div class="status-dot"></div>
-        <span>Local Server ({{ local_ip }}:{{ port }})</span>
+        <span>{{ local_ip }}:{{ port }}</span>
       </div>
     </div>
   </header>
 
   <main class="container">
     
-    <!-- Action Toolbar -->
+    <!-- Action Toolbar (Grouped by Workflow) -->
     <div class="action-bar">
-      <button class="btn btn-gold-prominent" id="btnToggleScan">
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
-        </svg>
-        Scan Paper Timesheet
-      </button>
-      <button class="btn btn-outline" id="btnOpenManualModal">
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-        </svg>
-        Enter Timesheet (By Hand)
-      </button>
-      <button class="btn btn-outline" id="btnOpenCodesModal">
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-        </svg>
-        Task Codes (MT/OT/RT)
-      </button>
-      <button class="btn btn-outline" id="btnOpenRosterModal">
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
-        </svg>
-        Team & Trailers
-      </button>
-      <button class="btn btn-outline" id="btnOpenFolder">
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-        </svg>
-        Open Scans Folder
-      </button>
-      <a href="/api/export/excel" class="btn btn-outline" download>
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-        </svg>
-        Export FC TIMES (.xlsx)
-      </a>
-      <a href="/api/export/csv" class="btn btn-outline" download>
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-        </svg>
-        Export CSV Audit
-      </a>
-      <button class="btn btn-outline" id="btnOpenAiSettings" style="border-color: #3b82f6; color: #1d4ed8; background: #eff6ff;" title="Configure AI Cloud Vision (Google Gemini)">
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-        </svg>
-        AI Vision (Gemini)
-      </button>
-      <button class="btn btn-outline" id="btnConfigureGoogleSheets">
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-        </svg>
-        Google Sheets Config
-      </button>
+      <div class="action-group action-group-primary">
+        <button class="btn btn-gold-prominent" id="btnToggleScan">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+          Scan Paper Timesheet
+        </button>
+        <button class="btn btn-primary" id="btnOpenManualModal">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+          </svg>
+          Enter by Hand
+        </button>
+      </div>
+
+      <div class="action-group">
+        <button class="btn btn-outline" id="btnOpenCodesModal">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          Task Codes
+        </button>
+        <button class="btn btn-outline" id="btnOpenRosterModal">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+          </svg>
+          Team & Trailers
+        </button>
+        <button class="btn btn-outline" id="btnOpenFolder" title="Open Desktop/AFCR_Scans folder">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+          </svg>
+          Scans Folder
+        </button>
+        <a href="/api/export/excel" class="btn btn-outline" download title="Download updated FC TIMES Excel workbook">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          Export Excel
+        </a>
+        <a href="/api/export/csv" class="btn btn-outline" download title="Download raw CSV audit log">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+          </svg>
+          Export CSV
+        </a>
+      </div>
+
+      <div class="action-group action-group-settings">
+        <button class="btn btn-outline btn-ai-pill" id="btnOpenAiSettings" title="Configure AI Cloud Vision (Google Gemini)">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+          AI Vision
+        </button>
+        <button class="btn btn-outline" id="btnConfigureGoogleSheets">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+          Google Sheets
+        </button>
+      </div>
     </div>
 
     <!-- Google Sheets Live Banner -->
@@ -113,6 +129,9 @@
         </div>
       </div>
       <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+        <button id="btnReconnectGoogleBanner" class="btn btn-sm btn-accent hidden" title="Sign in with Google again">
+          🔑 Reconnect Google
+        </button>
         <button id="btnSyncAllSheets" class="btn btn-sm btn-outline hidden" title="Push all local trailer tabs to Google Sheets">
           🔄 Push All Tabs to Sheet
         </button>
@@ -142,8 +161,8 @@
       </div>
       <div class="stat-card">
         <div class="stat-label">Desktop Storage</div>
-        <div class="stat-val" style="font-size: 1.05rem; font-weight: 700;">AFCR_Scans/FC TIMES</div>
-        <div class="stat-sub">{{ scans_folder }}</div>
+        <div class="stat-val" style="font-size: 1.02rem; font-weight: 700;">AFCR_Scans/FC TIMES</div>
+        <div class="stat-sub stat-path-truncate" title="{{ scans_folder }}">{{ scans_folder }}</div>
       </div>
     </div>
 
@@ -183,10 +202,21 @@
       <div class="card-header-row" style="flex-wrap: wrap; gap: 10px;">
         <div>
           <div class="card-title" style="margin-bottom: 0;">Food Cart Spreadsheets</div>
-          <div class="card-desc" style="margin-bottom: 0;">View, enter, and edit entries by trailer tab (synced with FC TIMES_ FC121-130 and Google Sheets).</div>
+          <div class="card-desc" style="margin-bottom: 0;">View, enter, and edit entries by trailer tab (synced with Google Sheets and CSV log; exportable to Excel).</div>
         </div>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-          <input type="text" id="cartFilterSearch" placeholder="Filter by name/task/code..." class="form-control form-control-sm" style="min-width: 150px; max-width: 260px; flex: 1;">
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+          <select id="cartFilterWorker" class="form-control form-control-sm filter-select" title="Filter by worker">
+            <option value="">All Workers</option>
+          </select>
+          <select id="cartFilterRange" class="form-control form-control-sm filter-select" title="Filter by date range">
+            <option value="">All Dates</option>
+            <option value="today">Today</option>
+            <option value="7d">Last 7 Days</option>
+          </select>
+          <div class="search-input-wrap">
+            <input type="text" id="cartFilterSearch" placeholder="Filter by name/task/code..." class="form-control form-control-sm">
+            <button type="button" id="btnClearCartFilter" class="btn-clear-search hidden" title="Clear filter">&times;</button>
+          </div>
           <button class="btn btn-outline btn-sm" id="btnRefreshTabs">Refresh</button>
         </div>
       </div>
@@ -203,8 +233,9 @@
 
       <!-- Trailer Tab Banner -->
       <div class="tab-header-banner">
-        <div>
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
           <span style="font-weight: 700; font-size: 1.15rem; color: var(--brand-navy);" id="currentTabTitle">Trailer Number: FC127</span>
+          <span class="tab-count-badge" id="currentTabCountBadge">0 entries</span>
         </div>
         <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
           <span class="total-time-badge" id="currentTabTotalTime">Total Time: 0:00:00</span>
@@ -231,16 +262,16 @@
         <table class="data-table" id="cartDataTable">
           <thead>
             <tr>
-              <th>Name</th>
-              <th>Task</th>
-              <th>Category</th>
-              <th>Build / Recond</th>
-              <th>Code</th>
-              <th>Date</th>
-              <th>Time In</th>
-              <th>Out</th>
-              <th style="text-align: right;">Task Total</th>
-              <th style="text-align: right; width: 120px;">Actions</th>
+              <th class="sortable-th" data-sort="name">Name</th>
+              <th class="sortable-th" data-sort="task">Task</th>
+              <th class="sortable-th" data-sort="category">Category</th>
+              <th class="sortable-th" data-sort="type">Build / Recond</th>
+              <th class="sortable-th" data-sort="code">Code</th>
+              <th class="sortable-th" data-sort="date">Date</th>
+              <th class="sortable-th" data-sort="time_in">Time In</th>
+              <th class="sortable-th" data-sort="time_out">Out</th>
+              <th class="sortable-th" data-sort="task_total" style="text-align: right;">Task Total</th>
+              <th style="text-align: right; width: 145px;">Actions</th>
             </tr>
           </thead>
           <tbody id="cartTableBody">
@@ -267,10 +298,13 @@
         <button id="btnCloseModal" class="modal-close-btn">&times;</button>
       </div>
 
-      <!-- Cloud Warning Alert Banner -->
-      <div id="modalCloudWarningBanner" style="display: none; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 10px 14px; border-radius: 8px; margin: 0 24px 14px; font-size: 0.85rem; font-weight: 600; align-items: center; gap: 8px;">
-        <span style="font-size: 1.1rem;">⚠️</span>
-        <span id="modalCloudWarningText"></span>
+      <!-- Cloud / Page Warning Alert Banner -->
+      <div id="modalCloudWarningBanner" style="display: none; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 10px 14px; border-radius: 8px; margin: 0 24px 14px; font-size: 0.85rem; font-weight: 600; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 1.1rem;">⚠️</span>
+          <span id="modalCloudWarningText"></span>
+        </div>
+        <div id="modalFlaggedPageChips" class="flagged-page-chips"></div>
       </div>
 
       <div class="modal-split">
@@ -281,8 +315,19 @@
             <span id="modalPageIndicator" style="font-weight: 700; font-size: 0.82rem; color: var(--brand-navy);">Page 1 of 1</span>
             <button type="button" class="btn btn-outline btn-sm" id="btnModalNextPage" style="padding: 3px 10px; font-size: 0.78rem;">Next Page ▶</button>
           </div>
-          <div class="image-preview-wrapper" style="max-height: 440px;">
-            <img id="modalImgPreview" src="" alt="Scanned Document">
+          <div class="img-tools-bar">
+            <button type="button" class="btn btn-sm btn-outline img-tool-btn" id="btnImgZoomOut" title="Zoom Out (−)">−</button>
+            <span id="imgZoomLabel" class="img-zoom-label">100%</span>
+            <button type="button" class="btn btn-sm btn-outline img-tool-btn" id="btnImgZoomIn" title="Zoom In (+)">+</button>
+            <button type="button" class="btn btn-sm btn-outline img-tool-btn" id="btnImgRotateLeft" title="Rotate Left 90°">⟲</button>
+            <button type="button" class="btn btn-sm btn-outline img-tool-btn" id="btnImgRotateRight" title="Rotate Right 90°">⟳</button>
+            <button type="button" class="btn btn-sm btn-outline img-tool-btn" id="btnImgZoomReset" title="Reset View">Reset</button>
+          </div>
+          <div class="image-preview-wrapper" style="max-height: 480px;">
+            <img id="modalImgPreview" src="" alt="Scanned Document" title="Click to toggle zoom">
+          </div>
+          <div style="font-size: 0.74rem; color: var(--text-tertiary); text-align: center; margin-top: 4px;">
+            Tip: Click image or use + / − / rotate controls above
           </div>
           <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px;">
             <span id="modalCheckboxBadge" style="font-size: 0.78rem; background: var(--surface-muted); color: var(--text-secondary); padding: 4px 8px; border-radius: 4px; font-weight: 600;">
@@ -308,11 +353,12 @@
             </div>
           </div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px;">
-            <div class="form-field">
+            <div class="form-field" style="margin-bottom: 0;">
               <label>Worker / Employee Name</label>
-              <input type="text" id="modalWorkerName" class="form-control" placeholder="e.g. Dani Escobar, Israel, Kelly">
+              <input type="text" id="modalWorkerName" list="workerRosterDatalist" class="form-control" placeholder="e.g. Dani Escobar, Israel, Kelly">
+              <div class="worker-chips-container" id="modalWorkerChips"></div>
             </div>
-            <div class="form-field">
+            <div class="form-field" style="margin-bottom: 0;">
               <label>Date</label>
               <input type="text" id="modalDate" class="form-control" placeholder="MM/DD/YYYY">
             </div>
@@ -324,20 +370,21 @@
           </div>
 
           <!-- Multi-Row Table Editor -->
-          <div class="table-wrapper" style="max-height: 320px; border: 1px solid var(--border); border-radius: 6px;">
-            <table class="data-table" style="font-size: 0.82rem;">
-              <thead style="position: sticky; top: 0; background: var(--brand-navy); color: white; z-index: 2;">
+          <div class="table-wrapper verify-table-wrapper">
+            <table class="data-table verify-table">
+              <thead>
                 <tr>
-                  <th style="width: 23%;">Task Description</th>
-                  <th style="width: 8%;">Code</th>
-                  <th style="width: 12%;">Category</th>
-                  <th style="width: 10%;">Type</th>
-                  <th style="width: 9%;">Date</th>
-                  <th style="width: 9%;">Time In</th>
-                  <th style="width: 9%;">Out</th>
-                  <th style="width: 8%;">Total</th>
-                  <th style="width: 8%;">Cart #</th>
-                  <th style="width: 4%;"></th>
+                  <th class="col-pg">Pg</th>
+                  <th class="col-task">Task Description</th>
+                  <th class="col-code">Code</th>
+                  <th class="col-cat">Category</th>
+                  <th class="col-type">Type</th>
+                  <th class="col-date">Date</th>
+                  <th class="col-time">Time In</th>
+                  <th class="col-time">Out</th>
+                  <th class="col-total">Total</th>
+                  <th class="col-cart">Cart #</th>
+                  <th class="col-act"></th>
                 </tr>
               </thead>
               <tbody id="modalRowsTableBody">
@@ -346,8 +393,10 @@
             </table>
           </div>
 
-          <!-- Datalist for task codes autocomplete -->
+          <!-- Datalists for autocomplete -->
           <datalist id="taskCodesDatalist"></datalist>
+          <datalist id="workerRosterDatalist"></datalist>
+          <datalist id="cartTabsDatalist"></datalist>
 
           <!-- Raw Text Drawer -->
           <details style="margin-top: 14px; background: var(--surface-alt); border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px;">
@@ -366,7 +415,7 @@
         </div>
         <div style="display: flex; gap: 10px;">
           <button id="btnCancelModal" class="btn btn-outline">Cancel</button>
-          <button id="btnSaveModal" class="btn btn-success">Save & Sync to Google Sheets & Excel</button>
+          <button id="btnSaveModal" class="btn btn-success">Save & Sync to Google Sheets & CSV</button>
         </div>
       </div>
     </div>
@@ -584,10 +633,15 @@
               Vision Model
             </label>
             <select id="selectGeminiModel" class="form-control" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px;">
-              <option value="gemini-flash-lite-latest" selected>gemini-flash-lite-latest (Recommended: High Free Quota • Fast Vision)</option>
-              <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Active • Gemini 3.1 High-Speed Multimodal)</option>
-              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Active • Gemini 3.5 Generation Multimodal)</option>
+              <option value="gemini-4-hydrogen" selected>gemini-4-hydrogen (Recommended: Gemini 4 • Highest Accuracy)</option>
+              <option value="gemini-3-flash-preview">gemini-3-flash-preview (Gemini 3 Flash • Fast Vision)</option>
+              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fast • Gemini 3.5 Lite)</option>
+              <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Fast • Gemini 3.1 Lite)</option>
+              <option value="gemini-flash-lite-latest">gemini-flash-lite-latest (Lite Fallback • High Quota)</option>
             </select>
+            <div style="color: #6b7280; font-size: 0.76rem; margin-top: 4px;">
+              Active scan model is locked to your team default (<code>gemini-4-hydrogen</code>) on Save; use <strong>Test Connection</strong> to preview other models.
+            </div>
           </div>
 
           <!-- Connection Test Feedback Area -->
@@ -677,7 +731,7 @@
         </div>
         <div style="display: flex; gap: 10px;">
           <button id="btnCancelManualModal" class="btn btn-outline">Cancel</button>
-          <button id="btnSaveManualModal" class="btn btn-success">Save & Sync to Google Sheets & Excel</button>
+          <button id="btnSaveManualModal" class="btn btn-success">Save & Sync to Google Sheets & CSV</button>
         </div>
       </div>
     </div>
@@ -985,10 +1039,88 @@
     </div>
   </div>
 
+  <!-- App Logs & Diagnostics Modal -->
+  <div id="appLogsModal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width: min(94vw, 960px);">
+      <div class="modal-header">
+        <h3 class="modal-title">📋 Application Logs &amp; Diagnostics</h3>
+        <button id="btnCloseLogsModal" class="modal-close-btn">&times;</button>
+      </div>
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+        <span id="logsMetaText" style="font-size: 0.78rem; color: var(--text-secondary);">Loading log info...</span>
+        <div style="display: flex; gap: 8px; align-items: center;">
+          <select id="logsFilterSelect" class="form-control form-control-sm" style="width: auto;">
+            <option value="">All Events</option>
+            <option value="ERRORS">Errors &amp; Warnings Only</option>
+          </select>
+          <button id="btnRefreshLogs" class="btn btn-sm btn-outline">↻ Refresh</button>
+          <button id="btnCopyLogs" class="btn btn-sm btn-outline">📋 Copy</button>
+          <button id="btnClearLogs" class="btn btn-sm btn-outline" style="color: #b91c1c; border-color: #fca5a5;">Clear</button>
+        </div>
+      </div>
+      <pre id="logsOutputPre" class="logs-viewer-pre">Loading logs...</pre>
+      <div class="modal-footer-row" style="justify-content: flex-end;">
+        <button id="btnCloseLogsModalBottom" class="btn btn-primary">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Keyboard Shortcuts Reference Modal -->
+  <div id="shortcutsModal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width: 480px;">
+      <div class="modal-header">
+        <h3 class="modal-title">⌨️ Keyboard Shortcuts</h3>
+        <button id="btnCloseShortcutsModal" class="modal-close-btn">&times;</button>
+      </div>
+      <div class="shortcuts-list">
+        <div class="shortcut-row"><kbd>/</kbd><span>Focus the table search filter</span></div>
+        <div class="shortcut-row"><kbd>Esc</kbd><span>Clear active search filter or close open modal</span></div>
+        <div class="shortcut-row"><kbd>Alt</kbd> + <kbd>N</kbd><span>Open Hand-Input Worker Timesheet</span></div>
+        <div class="shortcut-row"><kbd>Ctrl</kbd> + <kbd>Enter</kbd><span>Save &amp; submit the active modal</span></div>
+        <div class="shortcut-row"><kbd>?</kbd><span>Show this keyboard shortcuts guide</span></div>
+      </div>
+      <div class="modal-footer-row" style="justify-content: flex-end;">
+        <button id="btnCloseShortcutsModalBottom" class="btn btn-primary">Got It</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Styled Confirm Modal (replaces native browser confirm) -->
+  <div id="appConfirmModal" class="modal-backdrop hidden" style="z-index: 1200;">
+    <div class="modal-card" style="max-width: 460px;">
+      <div class="modal-header" style="margin-bottom: 12px;">
+        <h3 class="modal-title" id="appConfirmTitle">Confirm Action</h3>
+        <button id="btnCloseConfirmModal" class="modal-close-btn">&times;</button>
+      </div>
+      <p id="appConfirmMessage" style="font-size: 0.9rem; color: var(--text-secondary); line-height: 1.55; white-space: pre-line; margin-bottom: 18px;"></p>
+      <div class="modal-footer-row" style="justify-content: flex-end; gap: 10px;">
+        <button id="btnCancelConfirmModal" class="btn btn-outline">Cancel</button>
+        <button id="btnAcceptConfirmModal" class="btn btn-primary">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Styled Prompt Modal (replaces native browser prompt) -->
+  <div id="appPromptModal" class="modal-backdrop hidden" style="z-index: 1200;">
+    <div class="modal-card" style="max-width: 440px;">
+      <div class="modal-header" style="margin-bottom: 12px;">
+        <h3 class="modal-title" id="appPromptTitle">Enter Value</h3>
+        <button id="btnClosePromptModal" class="modal-close-btn">&times;</button>
+      </div>
+      <p id="appPromptMessage" style="font-size: 0.88rem; color: var(--text-secondary); margin-bottom: 10px;"></p>
+      <input type="text" id="appPromptInput" class="form-control" style="margin-bottom: 18px;" placeholder="">
+      <div class="modal-footer-row" style="justify-content: flex-end; gap: 10px;">
+        <button id="btnCancelPromptModal" class="btn btn-outline">Cancel</button>
+        <button id="btnAcceptPromptModal" class="btn btn-primary">Create</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toastContainer"></div>
 
 
-  <script src="/static/js/dashboard.js?v=20261028_modalnestfix"></script>
+  <script src="/static/js/ui_helpers.js"></script>
+  <script src="/static/js/dashboard.js?v=20261207_cleanup"></script>
   <script>
     // ---- Google Sheets Wizard JS ----
     function gsShowTab(tab) {
@@ -1042,7 +1174,7 @@
       fetch('/api/google-sheets/oauth-start', {method: 'POST'})
         .then(r => r.json()).then(d => {
           if (d.status === 'error') {
-            alert('Setup Needed: ' + d.message);
+            AFCRUtils.showToast('Setup Needed: ' + d.message, 'error', 5000);
             document.getElementById('gsOAuthWaiting').style.display = 'none';
             document.getElementById('btnSignInGoogle').disabled = false;
             return;
@@ -1061,7 +1193,7 @@
           // Stop polling after 3 min
           setTimeout(() => clearInterval(poll), 180000);
         }).catch(err => {
-          alert('Network or server error starting Google Sign-in: ' + err.message);
+          AFCRUtils.showToast('Network or server error starting Google Sign-in: ' + err.message, 'error');
           document.getElementById('gsOAuthWaiting').style.display = 'none';
           document.getElementById('btnSignInGoogle').disabled = false;
         });
@@ -1070,13 +1202,22 @@
     function gsPollOAuth() {
       fetch('/api/google-sheets/oauth-status').then(r => r.json()).then(s => {
         if (s.status === 'connected') { gsLoadWizardState(); document.getElementById('gsOAuthWaiting').style.display = 'none'; }
-        else alert('Not connected yet. Make sure you signed in and approved in the browser.');
+        else AFCRUtils.showToast('Not connected yet. Make sure you signed in and approved in the browser.', 'info', 4500);
       });
     }
 
-    function gsDisconnect() {
-      if (!confirm('Disconnect your Google account? You can reconnect anytime.')) return;
-      fetch('/api/google-sheets/oauth-disconnect', {method: 'POST'}).then(() => gsLoadWizardState());
+    async function gsDisconnect() {
+      const ok = await AFCRUtils.confirmDialog({
+        title: 'Disconnect Google Account?',
+        message: 'Disconnect your Google account from AFCR Timesheet Automation? You can reconnect anytime.',
+        confirmText: 'Disconnect',
+        danger: true,
+      });
+      if (!ok) return;
+      fetch('/api/google-sheets/oauth-disconnect', {method: 'POST'}).then(() => {
+        gsLoadWizardState();
+        AFCRUtils.showToast('Disconnected from Google.', 'info');
+      });
     }
 
     // Client secrets upload

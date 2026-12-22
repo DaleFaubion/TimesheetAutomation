@@ -41,6 +41,18 @@ google_credentials.json
 scratch/
 scratch_*.png
 crop_*.png
+sample_*.*
+dummy_*.*
+test_*.jpg
+test_*.jpeg
+test_*.pdf
+test_*.xlsx
+test_*.csv
+.pytest_cache/
+.coverage
+htmlcov/
+*.bak
+*.tmp
 
 # Operating System Files
 .DS_Store
@@ -48,7 +60,17 @@ Thumbs.db
 desktop.ini
 *.lnk
 
-# Local scans / output directories
+# Local scans, logs, exports & data directories
 AFCR_Scans/
 scans/
+data/
+Images/
+Exports/
+logs/
+feedback_notes.txt
+*.log
+*.csv
+*.pdf
+*.xlsx
+!FC TIMES_ FC121-130 (1).xlsx
 

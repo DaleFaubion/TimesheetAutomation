@@ -17,6 +17,13 @@ REPO_OWNER = "DaleFaubion"
 REPO_NAME = "TimesheetAutomation"
 BASE_DIR = Path(__file__).resolve().parent
 
+
+def _no_window_kwargs() -> dict:
+    """Suppresses console windows when updater runs under pythonw.exe on Windows."""
+    if sys.platform == "win32" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    return {}
+
 def get_current_version() -> str:
     """Returns the installed application version string."""
     return APP_VERSION
@@ -41,8 +48,9 @@ def get_git_executable() -> str:
 
 def backup_user_settings() -> dict:
     """
-    Backs up settings.json to settings.local.json and a system temp file
-    so user API keys and sheet URLs are never lost during git operations.
+    Backs up user-specific local settings (API keys, Sheet URL, engine toggle)
+    to settings.local.json and a temp file so private settings survive git updates,
+    while allowing tracked settings.json (and its owner-chosen gemini_model) to update cleanly.
     """
     settings_file = BASE_DIR / "settings.json"
     local_settings_file = BASE_DIR / "settings.local.json"
@@ -50,19 +58,25 @@ def backup_user_settings() -> dict:
     temp_backup = temp_dir / "afcr_settings_backup.json"
 
     saved_data = {}
-    # Read from local_settings_file first (where private keys live), falling back to settings_file
     if local_settings_file.exists():
         try:
             with open(local_settings_file, "r", encoding="utf-8") as f:
-                saved_data = json.load(f)
+                raw = json.load(f)
+                if isinstance(raw, dict):
+                    saved_data = raw
         except Exception:
             pass
     if not saved_data and settings_file.exists():
         try:
             with open(settings_file, "r", encoding="utf-8") as f:
-                saved_data = json.load(f)
+                raw = json.load(f)
+                if isinstance(raw, dict):
+                    saved_data = raw
         except Exception:
             pass
+
+    # Never carry over stale gemini_model overrides across updates
+    saved_data.pop("gemini_model", None)
 
     if saved_data:
         try:
@@ -74,13 +88,13 @@ def backup_user_settings() -> dict:
         except Exception as e:
             print(f"[UPDATE] Warning during settings backup: {e}")
 
-    # Mark settings.json as assume-unchanged in git if inside repo
+    # Ensure tracked settings.json receives upstream model/default updates from origin/main
     git_bin = get_git_executable()
     git_dir = BASE_DIR / ".git"
     if git_dir.exists():
         try:
-            subprocess.run([git_bin, "update-index", "--assume-unchanged", "settings.json"],
-                           cwd=str(BASE_DIR), capture_output=True, timeout=5, check=False)
+            subprocess.run([git_bin, "update-index", "--no-assume-unchanged", "settings.json"],
+                           cwd=str(BASE_DIR), capture_output=True, timeout=5, check=False, **_no_window_kwargs())
         except Exception:
             pass
 
@@ -88,10 +102,9 @@ def backup_user_settings() -> dict:
 
 def restore_user_settings(saved_data: dict = None):
     """
-    Restores and merges user settings back into settings.json after git pull.
-    Ensures repository defaults are kept while user settings (API key, sheets URL) are preserved.
+    Restores user-local settings (API key, Sheet URL) to gitignored settings.local.json
+    after git pull, keeping tracked settings.json clean with repo defaults.
     """
-    settings_file = BASE_DIR / "settings.json"
     local_settings_file = BASE_DIR / "settings.local.json"
     temp_backup = Path(os.environ.get("TEMP", "C:\\Temp")) / "afcr_settings_backup.json"
 
@@ -99,46 +112,33 @@ def restore_user_settings(saved_data: dict = None):
     if not backup_data and local_settings_file.exists():
         try:
             with open(local_settings_file, "r", encoding="utf-8") as f:
-                backup_data = json.load(f)
+                raw = json.load(f)
+                if isinstance(raw, dict):
+                    backup_data = raw
         except Exception:
             pass
 
     if not backup_data and temp_backup.exists():
         try:
             with open(temp_backup, "r", encoding="utf-8") as f:
-                backup_data = json.load(f)
+                raw = json.load(f)
+                if isinstance(raw, dict):
+                    backup_data = raw
         except Exception:
             pass
 
     if not backup_data:
         return
 
-    current_data = {}
-    if settings_file.exists():
-        try:
-            with open(settings_file, "r", encoding="utf-8") as f:
-                current_data = json.load(f)
-        except Exception:
-            pass
+    # Purge any stale gemini_model override so tracked settings.json remains authoritative
+    backup_data.pop("gemini_model", None)
+    backup_data.pop("has_credentials", None)
 
-    current_data.update(backup_data)
-
-    # 1. Save full config with private keys to gitignored local file
     try:
         with open(local_settings_file, "w", encoding="utf-8") as f:
-            json.dump(current_data, f, indent=2)
-    except Exception:
-        pass
-
-    # 2. Save public config to settings.json with private key sanitized
-    sanitized_data = dict(current_data)
-    if "gemini_api_key" in sanitized_data:
-        sanitized_data["gemini_api_key"] = ""
-    try:
-        with open(settings_file, "w", encoding="utf-8") as f:
-            json.dump(sanitized_data, f, indent=2)
+            json.dump(backup_data, f, indent=2)
     except Exception as e:
-        print(f"[UPDATE] Warning restoring settings.json: {e}")
+        print(f"[UPDATE] Warning restoring settings.local.json: {e}")
 
 def check_for_updates() -> dict:
     """
@@ -153,20 +153,20 @@ def check_for_updates() -> dict:
         try:
             # Quick silent fetch with 5-second timeout
             subprocess.run([git_bin, "fetch", "--quiet", "origin", "main"],
-                           cwd=str(BASE_DIR), timeout=6, check=False)
+                           cwd=str(BASE_DIR), timeout=6, check=False, **_no_window_kwargs())
 
             head_sha = subprocess.run([git_bin, "rev-parse", "HEAD"],
-                                     cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3).stdout.strip()
+                                     cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3, **_no_window_kwargs()).stdout.strip()
             origin_sha = subprocess.run([git_bin, "rev-parse", "origin/main"],
-                                       cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3).stdout.strip()
+                                       cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3, **_no_window_kwargs()).stdout.strip()
 
             count_res = subprocess.run([git_bin, "rev-list", "--count", "HEAD..origin/main"],
-                                       cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3)
+                                       cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3, **_no_window_kwargs())
             count = int(count_res.stdout.strip()) if count_res.returncode == 0 and count_res.stdout.strip().isdigit() else 0
 
             if count > 0:
                 msg = subprocess.run([git_bin, "log", "-1", "--pretty=format:%s", "origin/main"],
-                                     cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3).stdout.strip()
+                                     cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3, **_no_window_kwargs()).stdout.strip()
                 remote_short = origin_sha[:7] if origin_sha else "latest"
                 return {
                     "status": "update_available",
@@ -212,7 +212,7 @@ def check_for_updates() -> dict:
                 if git_dir.exists():
                     try:
                         local_sha = subprocess.run([git_bin, "rev-parse", "HEAD"],
-                                                   cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3).stdout.strip()
+                                                   cwd=str(BASE_DIR), capture_output=True, text=True, timeout=3, **_no_window_kwargs()).stdout.strip()
                         is_newer = (remote_sha != local_sha) and bool(remote_sha and local_sha)
                     except Exception:
                         pass
@@ -260,7 +260,8 @@ def apply_update() -> dict:
             cwd=str(BASE_DIR),
             capture_output=True,
             text=True,
-            timeout=30
+            timeout=30,
+            **_no_window_kwargs(),
         )
 
         # 2. Immediately restore user settings so no config/keys are dropped
@@ -274,7 +275,8 @@ def apply_update() -> dict:
                     subprocess.run(
                         [sys.executable, "-m", "pip", "install", "-r", str(req_file), "--quiet"],
                         check=False,
-                        timeout=35
+                        timeout=35,
+                        **_no_window_kwargs(),
                     )
                 except Exception:
                     pass
@@ -291,7 +293,8 @@ def apply_update() -> dict:
                 cwd=str(BASE_DIR),
                 capture_output=True,
                 text=True,
-                timeout=30
+                timeout=30,
+                **_no_window_kwargs(),
             )
             restore_user_settings(saved_settings)
             if retry.returncode == 0:

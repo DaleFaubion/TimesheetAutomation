@@ -4,7 +4,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnToggleScan = document.getElementById('btnToggleScan');
   const paperScanCard = document.getElementById('paperScanCard');
   const btnCloseScanCard = document.getElementById('btnCloseScanCard');
-  const btnOpenWorkerQR = document.getElementById('btnOpenWorkerQR');
   const btnOpenCodesModal = document.getElementById('btnOpenCodesModal');
   const btnOpenFolder = document.getElementById('btnOpenFolder');
   const desktopDropzone = document.getElementById('desktopDropzone');
@@ -20,11 +19,14 @@ document.addEventListener('DOMContentLoaded', () => {
   // Cart Tabs Elements
   const cartTabsList = document.getElementById('cartTabsList');
   const currentTabTitle = document.getElementById('currentTabTitle');
+  const currentTabCountBadge = document.getElementById('currentTabCountBadge');
   const currentTabTotalTime = document.getElementById('currentTabTotalTime');
   const quickAddCartName = document.getElementById('quickAddCartName');
   const btnQuickAddRow = document.getElementById('btnQuickAddRow');
   const cartTableBody = document.getElementById('cartTableBody');
   const cartFilterSearch = document.getElementById('cartFilterSearch');
+  const cartFilterWorker = document.getElementById('cartFilterWorker');
+  const cartFilterRange = document.getElementById('cartFilterRange');
   const btnRefreshTabs = document.getElementById('btnRefreshTabs');
 
   // Team & Trailers Management Elements
@@ -56,6 +58,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const gsheetStatusSub = document.getElementById('gsheetStatusSub');
   const btnOpenSpreadsheetLink = document.getElementById('btnOpenSpreadsheetLink');
   const btnSyncAllSheets = document.getElementById('btnSyncAllSheets');
+  const btnReconnectGoogleBanner = document.getElementById('btnReconnectGoogleBanner');
   const btnCheckGoogleSync = document.getElementById('btnCheckGoogleSync');
 
   const googleSettingsModal = document.getElementById('googleSettingsModal');
@@ -78,6 +81,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnSaveModal = document.getElementById('btnSaveModal');
   const modalImgPreview = document.getElementById('modalImgPreview');
   const modalWorkerName = document.getElementById('modalWorkerName');
+  const modalWorkerChips = document.getElementById('modalWorkerChips');
   const modalDate = document.getElementById('modalDate');
   const modalCheckboxBadge = document.getElementById('modalCheckboxBadge');
   const modalRowCountBadge = document.getElementById('modalRowCountBadge');
@@ -86,6 +90,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const modalTotalCalculatedHours = document.getElementById('modalTotalCalculatedHours');
   const modalRawText = document.getElementById('modalRawText');
   const taskCodesDatalist = document.getElementById('taskCodesDatalist');
+  const workerRosterDatalist = document.getElementById('workerRosterDatalist');
+  const cartTabsDatalist = document.getElementById('cartTabsDatalist');
 
   // Manual Hand-Entry Modal Elements
   const manualEntryModal = document.getElementById('manualEntryModal');
@@ -135,14 +141,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const quickAddTimeOut = document.getElementById('quickAddTimeOut');
   const quickAddDuration = document.getElementById('quickAddDuration');
 
-  // Worker QR Modal Elements
-  const workerQRModal = document.getElementById('workerQRModal');
-  const btnCloseWorkerQRModal = document.getElementById('btnCloseWorkerQRModal');
-  const btnCopyLinkModal = document.getElementById('btnCopyLinkModal');
-  const btnPrintQRModal = document.getElementById('btnPrintQRModal');
-  const qrUrlTextModal = document.getElementById('qrUrlTextModal');
-  const qrImgModal = document.getElementById('qrImgModal');
-
   // Task Codes Modal Elements
   const taskCodesModal = document.getElementById('taskCodesModal');
   const btnCloseCodesModal = document.getElementById('btnCloseCodesModal');
@@ -170,13 +168,17 @@ document.addEventListener('DOMContentLoaded', () => {
   loadCartSummaries();
   loadCartData(activeCartTab);
 
-  function getTodayFormatted() {
-    const now = new Date();
-    const mm = String(now.getMonth() + 1).padStart(2, '0');
-    const dd = String(now.getDate()).padStart(2, '0');
-    const yyyy = now.getFullYear();
-    return `${mm}/${dd}/${yyyy}`;
-  }
+  const {
+    escapeHtml,
+    getTodayFormatted,
+    calculateDuration,
+    parseSheetDate,
+    matchesDateRange,
+    showToast,
+    confirmDialog,
+    promptDialog,
+    resetModalImageView,
+  } = window.AFCRUtils;
 
   async function initCodes() {
     try {
@@ -214,11 +216,25 @@ document.addEventListener('DOMContentLoaded', () => {
       const cur = editCartSelect.value;
       editCartSelect.innerHTML = buildOptions(cur || activeCartTab);
     }
+    if (cartTabsDatalist) {
+      cartTabsDatalist.innerHTML = tabs.map(t => `<option value="${escapeHtml(t)}"></option>`).join('');
+    }
   }
 
   function renderWorkerChips(workers) {
     if (!workers || workers.length === 0) return;
     const chipsHtml = workers.map(w => `<span class="worker-chip" data-name="${escapeHtml(w)}">${escapeHtml(w)}</span>`).join('');
+    if (workerRosterDatalist) {
+      workerRosterDatalist.innerHTML = workers.map(w => `<option value="${escapeHtml(w)}"></option>`).join('');
+    }
+    if (cartFilterWorker) {
+      const prevWorker = cartFilterWorker.value;
+      cartFilterWorker.innerHTML = `<option value="">All Workers</option>` +
+        workers.map(w => `<option value="${escapeHtml(w)}">${escapeHtml(w)}</option>`).join('');
+      if (prevWorker && workers.includes(prevWorker)) {
+        cartFilterWorker.value = prevWorker;
+      }
+    }
     if (manualWorkerChips) {
       manualWorkerChips.innerHTML = chipsHtml;
       manualWorkerChips.querySelectorAll('.worker-chip').forEach(chip => {
@@ -235,6 +251,16 @@ document.addEventListener('DOMContentLoaded', () => {
         chip.addEventListener('click', () => {
           quickAddWorkerName.value = chip.getAttribute('data-name');
           quickAddWorkerChips.querySelectorAll('.worker-chip').forEach(c => c.classList.remove('active'));
+          chip.classList.add('active');
+        });
+      });
+    }
+    if (modalWorkerChips) {
+      modalWorkerChips.innerHTML = chipsHtml;
+      modalWorkerChips.querySelectorAll('.worker-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+          if (modalWorkerName) modalWorkerName.value = chip.getAttribute('data-name');
+          modalWorkerChips.querySelectorAll('.worker-chip').forEach(c => c.classList.remove('active'));
           chip.classList.add('active');
         });
       });
@@ -260,9 +286,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const filtered = allCodes.filter(c => {
       if (!q) return true;
       return (c.code || '').toLowerCase().includes(q) ||
-             (c.task || '').toLowerCase().includes(q) ||
-             (c.category || '').toLowerCase().includes(q) ||
-             (c.type || '').toLowerCase().includes(q);
+        (c.task || '').toLowerCase().includes(q) ||
+        (c.category || '').toLowerCase().includes(q) ||
+        (c.type || '').toLowerCase().includes(q);
     });
 
     if (filtered.length === 0) {
@@ -284,23 +310,7 @@ document.addEventListener('DOMContentLoaded', () => {
     codesFilterInput.addEventListener('input', () => renderCodesTable(codesFilterInput.value));
   }
 
-  // ==========================================
-  // 2. Toast Notifications
-  // ==========================================
-  function showToast(message, type = 'success') {
-    if (!toastContainer) return;
-    const toast = document.createElement('div');
-    toast.className = `app-toast ${type}`;
-    const icon = type === 'success' ? '✓' : '⚠️';
-    toast.innerHTML = `<span>${icon}</span> <span>${escapeHtml(message)}</span>`;
-    toastContainer.appendChild(toast);
-
-    setTimeout(() => {
-      toast.style.opacity = '0';
-      toast.style.transform = 'translateY(10px)';
-      setTimeout(() => toast.remove(), 300);
-    }, 3500);
-  }
+  // Toast notifications provided by AFCRUtils.showToast (ui_helpers.js)
 
   // ==========================================
   // 3. Cart Navigation & Table Rendering
@@ -362,6 +372,19 @@ document.addEventListener('DOMContentLoaded', () => {
     const isAll = (cartId === '__ALL__');
 
     if (quickAddCartName) quickAddCartName.textContent = isAll ? 'All Carts' : cartId;
+    function openQuickAddFromRow(row) {
+      openQuickAddModal();
+      if (quickAddWorkerName) quickAddWorkerName.value = row.name || '';
+      if (quickAddDate) quickAddDate.value = row.date || getTodayFormatted();
+      if (quickAddCode) quickAddCode.value = row.code || '';
+      if (quickAddTask) quickAddTask.value = row.task || '';
+      if (quickAddCategory) quickAddCategory.value = row.category || 'Misc.';
+      if (quickAddType) quickAddType.value = row.type || 'Build';
+      if (quickAddTimeIn) quickAddTimeIn.value = row.time_out || row.time_in || '08:00 AM';
+      if (quickAddTimeOut) quickAddTimeOut.value = '';
+      if (quickAddDuration) quickAddDuration.value = '0:00:00';
+    }
+
     if (btnQuickAddRow) {
       btnQuickAddRow.style.display = isAll ? 'none' : 'inline-flex';
     }
@@ -465,26 +488,81 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  let tableSortKey = '';
+  let tableSortDir = 'asc';
+
+  function _getFilterState() {
+    return {
+      query: (cartFilterSearch && cartFilterSearch.value ? cartFilterSearch.value : '').toLowerCase().trim(),
+      worker: (cartFilterWorker && cartFilterWorker.value ? cartFilterWorker.value : '').toLowerCase().trim(),
+      range: cartFilterRange ? cartFilterRange.value : '',
+    };
+  }
+
+  function _hasActiveFilter(f) {
+    return Boolean(f.query || f.worker || f.range);
+  }
+
+  function _sortRowsList(rows, accessor) {
+    if (!tableSortKey) return rows;
+    const dir = tableSortDir === 'desc' ? -1 : 1;
+    return [...rows].sort((a, b) => {
+      const av = accessor(a, tableSortKey) || '';
+      const bv = accessor(b, tableSortKey) || '';
+      if (tableSortKey === 'date') {
+        const da = parseSheetDate(av);
+        const db = parseSheetDate(bv);
+        if (da && db) return (da.getTime() - db.getTime()) * dir;
+      }
+      return String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: 'base' }) * dir;
+    });
+  }
+
   function renderAuditLogRows(rows) {
     if (!rows || rows.length === 0) {
+      if (currentTabCountBadge) currentTabCountBadge.textContent = '0 entries';
       cartTableBody.innerHTML = `<tr><td colspan="10" style="text-align: center; padding: 32px 20px; color: var(--text-tertiary);">No entries logged across any cart tabs yet.</td></tr>`;
       return;
     }
 
-    const query = (cartFilterSearch && cartFilterSearch.value ? cartFilterSearch.value : "").toLowerCase().trim();
-    const filtered = rows.filter(r => {
-      if (!query) return true;
-      return (r['Worker Name'] || '').toLowerCase().includes(query) ||
-             (r['Task'] || r['Notes & Descriptions'] || '').toLowerCase().includes(query) ||
-             (r['Category'] || '').toLowerCase().includes(query) ||
-             (r['Code'] || r['Job / Task Code'] || '').toLowerCase().includes(query) ||
-             (r['Cart #'] || r['Trailer Number'] || '').toLowerCase().includes(query) ||
-             (r['Date'] || '').toLowerCase().includes(query);
+    const f = _getFilterState();
+    const filteredRaw = rows.filter(r => {
+      const wName = (r['Worker Name'] || '').toLowerCase();
+      const dateStr = r['Date'] || '';
+      if (f.worker && wName !== f.worker) return false;
+      if (f.range && !matchesDateRange(dateStr, f.range)) return false;
+      if (!f.query) return true;
+      return wName.includes(f.query) ||
+        (r['Task'] || r['Notes & Descriptions'] || '').toLowerCase().includes(f.query) ||
+        (r['Category'] || '').toLowerCase().includes(f.query) ||
+        (r['Code'] || r['Job / Task Code'] || '').toLowerCase().includes(f.query) ||
+        (r['Cart #'] || r['Trailer Number'] || '').toLowerCase().includes(f.query) ||
+        dateStr.toLowerCase().includes(f.query);
+    });
+
+    const filtered = _sortRowsList(filteredRaw, (r, key) => {
+      const map = {
+        name: r['Worker Name'],
+        task: r['Task'] || r['Notes & Descriptions'],
+        category: r['Category'],
+        type: r['Build / Reconditioning'],
+        code: r['Code'] || r['Job / Task Code'],
+        date: r['Date'],
+        time_in: r['Time In'],
+        time_out: r['Time Out'],
+        task_total: r['Task Total'] || r['Hours Worked'],
+      };
+      return map[key] || '';
     });
 
     if (filtered.length === 0) {
-      cartTableBody.innerHTML = `<tr><td colspan="10" style="text-align: center; color: var(--text-tertiary); padding: 20px;">No matching rows found for "${escapeHtml(query)}".</td></tr>`;
+      if (currentTabCountBadge) currentTabCountBadge.textContent = `0 of ${rows.length} entries`;
+      cartTableBody.innerHTML = `<tr><td colspan="10" style="text-align: center; color: var(--text-tertiary); padding: 20px;">No matching rows found for current filters.</td></tr>`;
       return;
+    }
+
+    if (currentTabCountBadge) {
+      currentTabCountBadge.textContent = _hasActiveFilter(f) ? `${filtered.length} of ${rows.length} entries` : `${rows.length} entries`;
     }
 
     cartTableBody.innerHTML = filtered.map(row => {
@@ -523,8 +601,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const workerName = e.currentTarget.getAttribute('data-worker') || '';
         const taskName = e.currentTarget.getAttribute('data-task') || '';
 
-        const msg = `Are you sure you want to delete this task entry from ${targetCart}?\n\n• Worker: ${workerName || 'Unknown'}\n• Task: ${taskName || '-'}\n• Trailer: ${targetCart}\n\nThis will remove the line from the ${targetCart} page, Excel, Google Sheets, and the audit log.`;
-        if (!confirm(msg)) return;
+        const ok = await confirmDialog({
+          title: `Delete Entry from ${targetCart}?`,
+          message: `Worker: ${workerName || 'Unknown'}\nTask: ${taskName || '-'}\nTrailer: ${targetCart}\n\nThis removes the line from ${targetCart}, Google Sheets, and the audit log.`,
+          confirmText: 'Delete Entry',
+          danger: true,
+        });
+        if (!ok) return;
 
         try {
           const payload = {
@@ -544,10 +627,10 @@ document.addEventListener('DOMContentLoaded', () => {
             loadCartSummaries();
             loadAuditLog();
           } else {
-            alert(delData.message || 'Could not delete entry.');
+            showToast(delData.message || 'Could not delete entry.', 'error');
           }
         } catch (err) {
-          alert('Network error while deleting entry: ' + err.message);
+          showToast('Network error while deleting entry: ' + err.message, 'error');
         }
       });
     });
@@ -555,11 +638,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function renderCartRows(rows) {
     if (!rows || rows.length === 0) {
+      if (currentTabCountBadge) currentTabCountBadge.textContent = '0 entries';
       cartTableBody.innerHTML = `
         <tr>
           <td colspan="10" style="text-align: center; color: var(--text-tertiary); padding: 32px 20px;">
             <div style="font-weight: 600; margin-bottom: 6px; color: var(--brand-navy);">No task records logged for ${escapeHtml(activeCartTab)} yet.</div>
-            <div style="font-size: 0.85rem; margin-bottom: 14px;">Use "Enter Timesheet (By Hand)" above to log hours directly into this sheet.</div>
+            <div style="font-size: 0.85rem; margin-bottom: 14px;">Use "Enter by Hand" above or click "+ Add First Entry" to log hours into this sheet.</div>
             <button class="btn btn-sm btn-primary" onclick="window.openQuickAddModal()">+ Add First Entry</button>
           </td>
         </tr>
@@ -567,21 +651,31 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    const query = (cartFilterSearch && cartFilterSearch.value ? cartFilterSearch.value : "").toLowerCase().trim();
-    const filtered = rows.filter(r => {
-      if (!query) return true;
-      return (r.name || '').toLowerCase().includes(query) ||
-             (r.task || '').toLowerCase().includes(query) ||
-             (r.category || '').toLowerCase().includes(query) ||
-             (r.code || '').toLowerCase().includes(query) ||
-             (r.date || '').toLowerCase().includes(query);
+    const f = _getFilterState();
+    const filteredRaw = rows.filter(r => {
+      const wName = (r.name || '').toLowerCase();
+      if (f.worker && wName !== f.worker) return false;
+      if (f.range && !matchesDateRange(r.date || '', f.range)) return false;
+      if (!f.query) return true;
+      return wName.includes(f.query) ||
+        (r.task || '').toLowerCase().includes(f.query) ||
+        (r.category || '').toLowerCase().includes(f.query) ||
+        (r.code || '').toLowerCase().includes(f.query) ||
+        (r.date || '').toLowerCase().includes(f.query);
     });
 
+    const filtered = _sortRowsList(filteredRaw, (r, key) => r[key] || '');
+
     if (filtered.length === 0) {
+      if (currentTabCountBadge) currentTabCountBadge.textContent = `0 of ${rows.length} entries`;
       cartTableBody.innerHTML = `
-        <tr><td colspan="10" style="text-align: center; color: var(--text-tertiary); padding: 20px;">No matching rows found for "${escapeHtml(query)}".</td></tr>
+        <tr><td colspan="10" style="text-align: center; color: var(--text-tertiary); padding: 20px;">No matching rows found for current filters.</td></tr>
       `;
       return;
+    }
+
+    if (currentTabCountBadge) {
+      currentTabCountBadge.textContent = _hasActiveFilter(f) ? `${filtered.length} of ${rows.length} entries` : `${rows.length} entries`;
     }
 
     cartTableBody.innerHTML = filtered.map(r => {
@@ -602,7 +696,8 @@ document.addEventListener('DOMContentLoaded', () => {
           <td style="text-align: right; font-weight: 700; color: #15803d;">${escapeHtml(totalDisplay)}</td>
           <td style="text-align: right;">
             <div class="action-cell">
-              <button class="btn-table-action btn-edit-row" data-row-idx="${r.row_idx}" title="Edit this entry by hand">✏️ Edit</button>
+              <button class="btn-table-action btn-edit-row" data-row-idx="${r.row_idx}" title="Edit this entry">✏️ Edit</button>
+              <button class="btn-table-action btn-dup-row" data-row-idx="${r.row_idx}" title="Duplicate as a new entry">⧉</button>
               <button class="btn-table-action btn-delete-row" data-row-idx="${r.row_idx}" title="Delete this entry">🗑️</button>
             </div>
           </td>
@@ -619,6 +714,14 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     });
 
+    cartTableBody.querySelectorAll('.btn-dup-row').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const rowIdx = parseInt(e.currentTarget.getAttribute('data-row-idx'));
+        const row = cachedCartRows.find(r => r.row_idx === rowIdx);
+        if (row) openQuickAddFromRow(row);
+      });
+    });
+
     cartTableBody.querySelectorAll('.btn-delete-row').forEach(btn => {
       btn.addEventListener('click', (e) => {
         const rowIdx = parseInt(e.currentTarget.getAttribute('data-row-idx'));
@@ -628,15 +731,37 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  if (cartFilterSearch) {
-    cartFilterSearch.addEventListener('input', () => {
-      if (activeCartTab === '__ALL__') {
-        renderAuditLogRows(cachedAuditLogRows);
-      } else {
-        renderCartRows(cachedCartRows);
-      }
-    });
+  function applyCurrentTableFilters() {
+    if (activeCartTab === '__ALL__') {
+      renderAuditLogRows(cachedAuditLogRows);
+    } else {
+      renderCartRows(cachedCartRows);
+    }
   }
+
+  if (cartFilterSearch) cartFilterSearch.addEventListener('input', applyCurrentTableFilters);
+  if (cartFilterWorker) cartFilterWorker.addEventListener('change', applyCurrentTableFilters);
+  if (cartFilterRange) cartFilterRange.addEventListener('change', applyCurrentTableFilters);
+
+  document.querySelectorAll('#cartDataTable th.sortable-th[data-sort]').forEach(th => {
+    th.addEventListener('click', () => {
+      const key = th.getAttribute('data-sort');
+      if (tableSortKey === key) {
+        if (tableSortDir === 'asc') tableSortDir = 'desc';
+        else { tableSortKey = ''; tableSortDir = 'asc'; }
+      } else {
+        tableSortKey = key;
+        tableSortDir = 'asc';
+      }
+      document.querySelectorAll('#cartDataTable th.sortable-th').forEach(h => {
+        h.classList.remove('sort-asc', 'sort-desc');
+        if (tableSortKey && h.getAttribute('data-sort') === tableSortKey) {
+          h.classList.add(tableSortDir === 'desc' ? 'sort-desc' : 'sort-asc');
+        }
+      });
+      applyCurrentTableFilters();
+    });
+  });
 
   let lastRefreshTime = 0;
   function refreshAllCartTabs(e) {
@@ -718,67 +843,72 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (btnSaveEditRow) {
     btnSaveEditRow.addEventListener('click', async () => {
-    const rowIdx = parseInt(editRowIndex.value);
-    const origCart = editOriginalCart.value;
-    const worker = editWorkerName.value.trim();
-    const date = editDate.value.trim();
-    const cart = editCartSelect.value;
-    const task = editTaskDesc.value.trim();
-    const code = editCode.value.trim().toUpperCase();
-    const category = editCategory.value.trim();
-    const type = editType.value;
-    const tin = editTimeIn.value.trim();
-    const tout = editTimeOut.value.trim();
-    const dur = editDuration.value.trim();
+      const rowIdx = parseInt(editRowIndex.value);
+      const origCart = editOriginalCart.value;
+      const worker = editWorkerName.value.trim();
+      const date = editDate.value.trim();
+      const cart = editCartSelect.value;
+      const task = editTaskDesc.value.trim();
+      const code = editCode.value.trim().toUpperCase();
+      const category = editCategory.value.trim();
+      const type = editType.value;
+      const tin = editTimeIn.value.trim();
+      const tout = editTimeOut.value.trim();
+      const dur = editDuration.value.trim();
 
-    if (!worker) { alert('Please enter an employee name.'); return; }
-    if (!task) { alert('Please enter a task description.'); return; }
-    if (!tin) { alert('Please enter a Start Time.'); return; }
-    if (!tout) { alert('Please enter an End Time.'); return; }
+      if (!worker) { showToast('Please enter an employee name.', 'error'); return; }
+      if (!task) { showToast('Please enter a task description.', 'error'); return; }
+      if (!tin) { showToast('Please enter a Start Time.', 'error'); return; }
+      if (!tout) { showToast('Please enter an End Time.', 'error'); return; }
 
-    btnSaveEditRow.disabled = true;
-    btnSaveEditRow.textContent = "Saving to Sheets...";
+      btnSaveEditRow.disabled = true;
+      btnSaveEditRow.textContent = "Saving to Sheets...";
 
-    try {
-      const res = await fetch(`/api/cart/${encodeURIComponent(origCart)}/row/${rowIdx}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: worker,
-          date: date,
-          cart_id: cart,
-          task: task,
-          code: code,
-          category: category,
-          type: type,
-          time_in: tin,
-          time_out: tout,
-          task_total: dur
-        })
-      });
-      const data = await res.json();
-      btnSaveEditRow.disabled = false;
-      btnSaveEditRow.textContent = "Save Changes to Sheet";
+      try {
+        const res = await fetch(`/api/cart/${encodeURIComponent(origCart)}/row/${rowIdx}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: worker,
+            date: date,
+            cart_id: cart,
+            task: task,
+            code: code,
+            category: category,
+            type: type,
+            time_in: tin,
+            time_out: tout,
+            task_total: dur
+          })
+        });
+        const data = await res.json();
+        btnSaveEditRow.disabled = false;
+        btnSaveEditRow.textContent = "Save Changes to Sheet";
 
-      if (res.ok && data.status === 'success') {
-        closeEditModal();
-        showToast(`✓ Updated entry for ${worker} (${task})!`);
-        loadCartSummaries();
-        loadCartData(cart || activeCartTab);
-      } else {
-        alert(data.message || 'Error updating entry.');
+        if (res.ok && data.status === 'success') {
+          closeEditModal();
+          showToast(`✓ Updated entry for ${worker} (${task})!`);
+          loadCartSummaries();
+          loadCartData(cart || activeCartTab);
+        } else {
+          showToast(data.message || 'Error updating entry.', 'error');
+        }
+      } catch (e) {
+        btnSaveEditRow.disabled = false;
+        btnSaveEditRow.textContent = "Save Changes to Sheet";
+        showToast('Network error updating entry.', 'error');
       }
-    } catch (e) {
-      btnSaveEditRow.disabled = false;
-      btnSaveEditRow.textContent = "Save Changes to Sheet";
-      alert('Network error updating entry.');
-    }
-  });
+    });
   }
 
   async function confirmDeleteRow(row) {
-    const msg = `Are you sure you want to delete this task entry?\n\n• Worker: ${row.name || 'Unknown'}\n• Task: ${row.task || '-'}\n• Time: ${row.time_in || ''} - ${row.time_out || ''}\n\nThis will remove the line from Excel, CSV log, and Google Sheets.`;
-    if (!confirm(msg)) return;
+    const ok = await confirmDialog({
+      title: 'Delete Task Entry?',
+      message: `Worker: ${row.name || 'Unknown'}\nTask: ${row.task || '-'}\nTime: ${row.time_in || ''} - ${row.time_out || ''}\n\nThis removes the line from ${activeCartTab}, Google Sheets, and the CSV log.`,
+      confirmText: 'Delete Entry',
+      danger: true,
+    });
+    if (!ok) return;
 
     try {
       const res = await fetch(`/api/cart/${encodeURIComponent(activeCartTab)}/row/${row.row_idx}`, {
@@ -792,10 +922,10 @@ document.addEventListener('DOMContentLoaded', () => {
         loadCartSummaries();
         loadCartData(activeCartTab);
       } else {
-        alert(data.message || 'Could not delete entry.');
+        showToast(data.message || 'Could not delete entry.', 'error');
       }
     } catch (e) {
-      alert('Network error while deleting entry: ' + e.message);
+      showToast('Network error while deleting entry: ' + e.message, 'error');
     }
   }
 
@@ -806,12 +936,12 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!activeCartTab) return;
       const isAll = (activeCartTab === '__ALL__' || activeCartTab === 'All');
       const label = isAll ? "ALL CARTS (Every trailer page & Google Sheets)" : `trailer tab "${activeCartTab}"`;
-      const confirmed = confirm(
-        `⚠️ DELETE ALL ENTRIES FOR ${label}?\n\n` +
-        `This will delete all logged tasks and hours in ${label} across Excel, CSV audit log, and Google Sheets.\n\n` +
-        `The tabs will remain with clean headers ready for fresh entries.\n\n` +
-        `Click OK to proceed with deleting all data.`
-      );
+      const confirmed = await confirmDialog({
+        title: `Clear ${isAll ? 'ALL Cart Tabs' : activeCartTab}?`,
+        message: `Delete all logged tasks and hours in ${label} across Google Sheets and the local CSV audit log?\n\nTab headers will remain clean and ready for new entries.`,
+        confirmText: isAll ? 'Clear All Carts' : `Clear ${activeCartTab}`,
+        danger: true,
+      });
       if (!confirmed) return;
 
       btnClearCartData.disabled = true;
@@ -832,10 +962,10 @@ document.addEventListener('DOMContentLoaded', () => {
             loadCartData(activeCartTab);
           }
         } else {
-          alert("❌ Failed to clear cart data: " + (data.message || "Unknown error"));
+          showToast('Failed to clear cart data: ' + (data.message || 'Unknown error'), 'error');
         }
       } catch (err) {
-        alert("❌ Network error: " + err.message);
+        showToast('Network error: ' + err.message, 'error');
       } finally {
         btnClearCartData.disabled = false;
         switchCartTab(activeCartTab);
@@ -867,6 +997,19 @@ document.addEventListener('DOMContentLoaded', () => {
     if (quickAddRowModal) quickAddRowModal.classList.remove('hidden');
   }
   window.openQuickAddModal = openQuickAddModal;
+
+  function openQuickAddFromRow(row) {
+    openQuickAddModal();
+    if (quickAddWorkerName) quickAddWorkerName.value = row.name || '';
+    if (quickAddDate) quickAddDate.value = row.date || getTodayFormatted();
+    if (quickAddCode) quickAddCode.value = row.code || '';
+    if (quickAddTask) quickAddTask.value = row.task || '';
+    if (quickAddCategory) quickAddCategory.value = row.category || 'Misc.';
+    if (quickAddType) quickAddType.value = row.type || 'Build';
+    if (quickAddTimeIn) quickAddTimeIn.value = row.time_out || row.time_in || '08:00 AM';
+    if (quickAddTimeOut) quickAddTimeOut.value = '';
+    if (quickAddDuration) quickAddDuration.value = '0:00:00';
+  }
 
   if (btnQuickAddRow) {
     btnQuickAddRow.addEventListener('click', openQuickAddModal);
@@ -914,54 +1057,54 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (btnSaveQuickAddRow) {
     btnSaveQuickAddRow.addEventListener('click', async () => {
-    const targetCart = activeCartTab !== '__ALL__' ? activeCartTab : 'FC127';
-    const worker = quickAddWorkerName.value.trim();
-    const task = quickAddTask.value.trim();
-    const tin = quickAddTimeIn.value.trim();
-    const tout = quickAddTimeOut.value.trim();
+      const targetCart = activeCartTab !== '__ALL__' ? activeCartTab : 'FC127';
+      const worker = quickAddWorkerName.value.trim();
+      const task = quickAddTask.value.trim();
+      const tin = quickAddTimeIn.value.trim();
+      const tout = quickAddTimeOut.value.trim();
 
-    if (!worker) { alert('Please enter an employee name.'); return; }
-    if (!task) { alert('Please enter a task description.'); return; }
-    if (!tin) { alert('Please enter a Start Time.'); return; }
-    if (!tout) { alert('Please enter an End Time.'); return; }
+      if (!worker) { showToast('Please enter an employee name.', 'error'); return; }
+      if (!task) { showToast('Please enter a task description.', 'error'); return; }
+      if (!tin) { showToast('Please enter a Start Time.', 'error'); return; }
+      if (!tout) { showToast('Please enter an End Time.', 'error'); return; }
 
-    btnSaveQuickAddRow.disabled = true;
-    btnSaveQuickAddRow.textContent = "Adding...";
+      btnSaveQuickAddRow.disabled = true;
+      btnSaveQuickAddRow.textContent = "Adding...";
 
-    try {
-      const res = await fetch(`/api/cart/${encodeURIComponent(targetCart)}/row`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          worker_name: worker,
-          date: quickAddDate.value.trim(),
-          task: task,
-          code: quickAddCode.value.trim().toUpperCase(),
-          category: quickAddCategory.value.trim(),
-          type: quickAddType.value,
-          time_in: tin,
-          time_out: tout,
-          duration: quickAddDuration.value.trim()
-        })
-      });
-      const data = await res.json();
-      btnSaveQuickAddRow.disabled = false;
-      btnSaveQuickAddRow.textContent = "Add to Sheet & Sync";
+      try {
+        const res = await fetch(`/api/cart/${encodeURIComponent(targetCart)}/row`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            worker_name: worker,
+            date: quickAddDate.value.trim(),
+            task: task,
+            code: quickAddCode.value.trim().toUpperCase(),
+            category: quickAddCategory.value.trim(),
+            type: quickAddType.value,
+            time_in: tin,
+            time_out: tout,
+            duration: quickAddDuration.value.trim()
+          })
+        });
+        const data = await res.json();
+        btnSaveQuickAddRow.disabled = false;
+        btnSaveQuickAddRow.textContent = "Add to Sheet & Sync";
 
-      if (res.ok && data.status === 'success') {
-        closeQuickAddModal();
-        showToast(`✓ Added task for ${worker} to ${targetCart}!`);
-        loadCartSummaries();
-        loadCartData(targetCart);
-      } else {
-        alert(data.message || 'Could not add entry.');
+        if (res.ok && data.status === 'success') {
+          closeQuickAddModal();
+          showToast(`✓ Added task for ${worker} to ${targetCart}!`);
+          loadCartSummaries();
+          loadCartData(targetCart);
+        } else {
+          showToast(data.message || 'Could not add entry.', 'error');
+        }
+      } catch (e) {
+        btnSaveQuickAddRow.disabled = false;
+        btnSaveQuickAddRow.textContent = "Add to Sheet & Sync";
+        showToast('Network error adding entry.', 'error');
       }
-    } catch (e) {
-      btnSaveQuickAddRow.disabled = false;
-      btnSaveQuickAddRow.textContent = "Add to Sheet & Sync";
-      alert('Network error adding entry.');
-    }
-  });
+    });
   }
 
   // ==========================================
@@ -1062,8 +1205,11 @@ document.addEventListener('DOMContentLoaded', () => {
       <td><input type="text" class="row-input-compact row-timein" value="${escapeHtml(r.time_in || '08:00 AM')}" placeholder="e.g. 8:00 AM"></td>
       <td><input type="text" class="row-input-compact row-timeout" value="${escapeHtml(r.time_out || '')}" placeholder="e.g. 12:00 PM"></td>
       <td><input type="text" class="row-input-compact row-duration" value="${escapeHtml(initialDur)}" readonly style="font-weight: 700; color: #047857; background: #f0fdf4; cursor: default;"></td>
-      <td><input type="text" class="row-input-compact row-cart" value="${escapeHtml(defaultCart)}" style="font-weight: 600;"></td>
-      <td style="text-align: center;"><button type="button" class="btn-remove-row" title="Delete Row">&times;</button></td>
+      <td><input type="text" list="cartTabsDatalist" class="row-input-compact row-cart" value="${escapeHtml(defaultCart)}" style="font-weight: 600;"></td>
+      <td style="text-align: center; white-space: nowrap;">
+        <button type="button" class="btn-table-action btn-dup-row btn-dup-modal-row" title="Duplicate row below" style="margin-right: 2px;">⧉</button>
+        <button type="button" class="btn-remove-row" title="Delete Row">&times;</button>
+      </td>
     `;
 
     const codeInput = tr.querySelector('.row-code');
@@ -1107,6 +1253,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
       if (durationInput && timeInInput && timeOutInput) {
         durationInput.value = calculateDuration(timeInInput.value, timeOutInput.value);
+        if (durationInput.value === '0:00:00') {
+          tr.classList.add('row-needs-review');
+        } else {
+          tr.classList.remove('row-needs-review');
+        }
       }
       recalcManualTotal();
     }
@@ -1118,6 +1269,42 @@ document.addEventListener('DOMContentLoaded', () => {
     if (timeOutInput) {
       timeOutInput.addEventListener('input', updateRowDuration);
       timeOutInput.addEventListener('change', updateRowDuration);
+    }
+
+    const dupBtn = tr.querySelector('.btn-dup-modal-row');
+    if (dupBtn) {
+      dupBtn.addEventListener('click', () => {
+        const curTask = (tr.querySelector('.row-task') || {}).value || '';
+        const curCode = (tr.querySelector('.row-code') || {}).value || '';
+        const curCat = (tr.querySelector('.row-category') || {}).value || 'Misc.';
+        const curType = (tr.querySelector('.row-type') || {}).value || 'Build';
+        const curDate = (tr.querySelector('.row-date') || {}).value || getTodayFormatted();
+        const curOut = (tr.querySelector('.row-timeout') || {}).value || '';
+        const curCart = (tr.querySelector('.row-cart') || {}).value || 'FC127';
+        const cloneSeed = {
+          page: rowPage,
+          task: curTask,
+          code: curCode,
+          category: curCat,
+          type: curType,
+          date: curDate,
+          time_in: curOut || ((tr.querySelector('.row-timein') || {}).value || '08:00 AM'),
+          time_out: '',
+          duration: '0:00:00',
+          cart_id: curCart,
+        };
+        const prevCount = modalRowsTableBody ? modalRowsTableBody.children.length : 0;
+        addModalRowToTable(cloneSeed);
+        if (modalRowsTableBody && modalRowsTableBody.children.length > prevCount) {
+          const newTr = modalRowsTableBody.lastElementChild;
+          if (newTr && tr.nextSibling !== newTr) {
+            modalRowsTableBody.insertBefore(newTr, tr.nextSibling);
+          }
+          const toutFocus = newTr ? newTr.querySelector('.row-timeout') : null;
+          if (toutFocus) toutFocus.focus();
+        }
+        recalcModalTotal();
+      });
     }
 
     const removeBtn = tr.querySelector('.btn-remove-row');
@@ -1158,7 +1345,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const trs = manualRowsTableBody ? manualRowsTableBody.querySelectorAll('.manual-task-row') : [];
       const worker = manualWorkerName ? manualWorkerName.value.trim() : '';
       if (!worker) {
-        alert('Please enter or select a Worker Name.');
+        showToast('Please enter or select a Worker Name.', 'error');
         if (manualWorkerName && typeof manualWorkerName.focus === 'function') {
           manualWorkerName.focus();
         }
@@ -1218,12 +1405,12 @@ document.addEventListener('DOMContentLoaded', () => {
       });
 
       if (hasValidationError) {
-        alert(`Validation Warning:\n${errorMsg}`);
+        showToast(errorMsg, 'error');
         return;
       }
 
       if (rows.length === 0) {
-        alert('Please enter at least one task row before saving.');
+        showToast('Please enter at least one task row before saving.', 'error');
         return;
       }
 
@@ -1235,7 +1422,7 @@ document.addEventListener('DOMContentLoaded', () => {
       };
 
       btnSaveManualModal.disabled = true;
-      btnSaveManualModal.textContent = "Saving to Google Sheets & Excel...";
+      btnSaveManualModal.textContent = "Saving & Syncing...";
 
       try {
         const res = await fetch('/api/submit', {
@@ -1245,7 +1432,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         const result = await res.json();
         btnSaveManualModal.disabled = false;
-        btnSaveManualModal.textContent = "Save & Sync to Google Sheets & Excel";
+        btnSaveManualModal.textContent = "Save & Sync to Google Sheets & CSV";
 
         if (res.ok && result.status === 'success') {
           closeManualModal();
@@ -1255,99 +1442,18 @@ document.addEventListener('DOMContentLoaded', () => {
           loadCartData(activeCartTab !== '__ALL__' ? activeCartTab : 'FC127');
           loadGoogleSheetsStatus();
         } else {
-          alert(result.message || 'Error saving timesheet.');
+          showToast(result.message || 'Error saving timesheet.', 'error');
         }
       } catch (e) {
         btnSaveManualModal.disabled = false;
-        btnSaveManualModal.textContent = "Save & Sync to Google Sheets & Excel";
-        alert('Failed to submit timesheet.');
+        btnSaveManualModal.textContent = "Save & Sync to Google Sheets & CSV";
+        showToast('Failed to submit timesheet.', 'error');
       }
     });
   }
 
   // ==========================================
   // 7. Modals: QR Code & Task Codes
-  // ==========================================
-  function openWorkerQR() {
-    if (workerQRModal) workerQRModal.classList.remove('hidden');
-  }
-  window.openWorkerQR = openWorkerQR;
-
-  function closeWorkerQRModal() {
-    if (workerQRModal) workerQRModal.classList.add('hidden');
-  }
-  window.closeWorkerQRModal = closeWorkerQRModal;
-
-  if (btnOpenWorkerQR) btnOpenWorkerQR.addEventListener('click', openWorkerQR);
-  if (btnCloseWorkerQRModal) btnCloseWorkerQRModal.addEventListener('click', closeWorkerQRModal);
-
-  function fallbackCopyText(text) {
-    if (document.body && typeof document.body.appendChild === 'function') {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      if (typeof ta.focus === 'function') ta.focus();
-      if (typeof ta.select === 'function') ta.select();
-      try {
-        if (typeof document.execCommand === 'function') document.execCommand('copy');
-        if (btnCopyLinkModal) {
-          btnCopyLinkModal.textContent = "Copied!";
-          setTimeout(() => { if (btnCopyLinkModal) btnCopyLinkModal.textContent = "Copy Link"; }, 2000);
-        }
-      } catch (e) {
-        prompt("Copy this URL:", text);
-      }
-      if (typeof document.body.removeChild === 'function') {
-        document.body.removeChild(ta);
-      }
-    } else {
-      prompt("Copy this URL:", text);
-    }
-  }
-
-  if (btnCopyLinkModal) {
-    btnCopyLinkModal.addEventListener('click', () => {
-      const url = qrUrlTextModal ? qrUrlTextModal.textContent.trim() : (window.location.origin + '/m');
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(url).then(() => {
-          btnCopyLinkModal.textContent = "Copied!";
-          setTimeout(() => { if (btnCopyLinkModal) btnCopyLinkModal.textContent = "Copy Link"; }, 2000);
-        }).catch(() => fallbackCopyText(url));
-      } else {
-        fallbackCopyText(url);
-      }
-    });
-  }
-
-  if (btnPrintQRModal) {
-    btnPrintQRModal.addEventListener('click', () => {
-      const qrSrc = qrImgModal ? qrImgModal.src : '';
-      const qrUrl = qrUrlTextModal ? qrUrlTextModal.textContent : '';
-      const win = window.open('', '_blank');
-      if (!win) {
-        alert('Popup blocker prevented opening print window. Please allow popups.');
-        return;
-      }
-      win.document.write(`
-        <html>
-          <head><title>Print QR - AFCR Timesheet</title></head>
-          <body style="text-align: center; font-family: sans-serif; padding: 40px;">
-            <h2>AFFORDABLE FOOD CART RENTALS</h2>
-            <h3>Daily Worker Timesheet Mobile Scanner</h3>
-            <img src="${qrSrc}" style="width: 320px; height: 320px; margin: 20px 0;">
-            <p style="font-size: 1.1rem; font-weight: bold;">${qrUrl}</p>
-            <p>Scan with your smartphone camera while connected to company Wi-Fi.</p>
-          </body>
-        </html>
-      `);
-      win.document.close();
-      win.focus();
-      setTimeout(() => win.print(), 300);
-    });
-  }
-
   function openCodesModal() {
     renderCodesTable();
     if (taskCodesModal) taskCodesModal.classList.remove('hidden');
@@ -1607,7 +1713,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
           }
         }
-      } catch (err) {}
+      } catch (err) { }
     }, 1000);
   }
 
@@ -1649,7 +1755,7 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch (e) {
         stopOCRProgress();
         resetDropzone();
-        alert('Error running sample scan.');
+        showToast('Error running sample scan.', 'error');
       }
     });
   }
@@ -1674,7 +1780,7 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch (e) {
         stopOCRProgress();
         resetDropzone();
-        alert('Error running MT sample scan.');
+        showToast('Error running MT sample scan.', 'error');
       }
     });
   }
@@ -1682,7 +1788,12 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnInitCartMT = document.getElementById('btnInitCartMT');
   if (btnInitCartMT) {
     btnInitCartMT.addEventListener('click', async () => {
-      if (!confirm(`Format and initialize ${activeCartTab} spreadsheet with all 96 standard MT manufacturing build codes organized by category?`)) {
+      const ok = await confirmDialog({
+        title: `Format ${activeCartTab} Build Schedule?`,
+        message: `Initialize ${activeCartTab} with all 96 standard MT manufacturing build codes organized by category?`,
+        confirmText: 'Format Schedule',
+      });
+      if (!ok) {
         return;
       }
       try {
@@ -1692,10 +1803,10 @@ document.addEventListener('DOMContentLoaded', () => {
           showToast(`Formatted ${activeCartTab} with ${d.total_codes} MT build codes!`, 'success');
           loadCartData(activeCartTab);
         } else {
-          alert(d.message || 'Failed to initialize cart.');
+          showToast(d.message || 'Failed to initialize cart.', 'error');
         }
       } catch (e) {
-        alert('Error initializing cart with MT codes.');
+        showToast('Error initializing cart with MT codes.', 'error');
       }
     });
   }
@@ -1717,9 +1828,26 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  function jumpToModalPage(pageNum) {
+    if (!modalPageUrls || modalPageUrls.length === 0) return;
+    const p = Math.max(1, Math.min(modalPageUrls.length, parseInt(pageNum || 1, 10) || 1));
+    modalCurrentPageIndex = p - 1;
+    updateModalPageDisplay();
+  }
+
   function updateModalPageDisplay() {
     if (modalPageUrls.length > 0) {
       modalImgPreview.src = modalPageUrls[modalCurrentPageIndex];
+    }
+    if (typeof resetModalImageView === 'function') {
+      resetModalImageView();
+    }
+    const activePageNum = modalCurrentPageIndex + 1;
+    if (modalRowsTableBody) {
+      modalRowsTableBody.querySelectorAll('.modal-task-row').forEach(rowEl => {
+        const rp = parseInt(rowEl.dataset.page || '1', 10);
+        rowEl.classList.toggle('row-active-page', rp === activePageNum);
+      });
     }
     const pager = document.getElementById('modalPageControls');
     const indicator = document.getElementById('modalPageIndicator');
@@ -1763,7 +1891,7 @@ document.addEventListener('DOMContentLoaded', () => {
       setTimeout(() => {
         resetDropzone();
         if (!res.ok || data.status !== 'success') {
-          alert(data.message || 'Scanning failed.');
+          showToast(data.message || 'Scanning failed.', 'error');
           return;
         }
         displayVerificationModal(data);
@@ -1771,7 +1899,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (e) {
       stopOCRProgress();
       resetDropzone();
-      alert('Could not connect to OCR service.');
+      showToast('Could not connect to OCR service.', 'error');
     }
   }
 
@@ -1810,28 +1938,51 @@ document.addEventListener('DOMContentLoaded', () => {
     const pageLabel = (data.total_pages && data.total_pages > 1) ? ` (${data.total_pages} Scanned Pages)` : '';
     modalRowCountBadge.textContent = `${rows.length} Tasks Extracted${pageLabel}`;
 
-    // Update active engine badge
+    // Update active engine badge with exact model name & fallback state
     const modalEngineBadge = document.getElementById('modalEngineBadge');
     if (modalEngineBadge) {
-      if (data.engine && data.engine.includes('RapidOCR')) {
+      const eng = data.engine || '';
+      if (eng.includes('RapidOCR')) {
         modalEngineBadge.textContent = '⚙️ Offline RapidOCR';
         modalEngineBadge.style.background = '#f3f4f6';
         modalEngineBadge.style.color = '#374151';
+      } else if (eng.includes('Fallback')) {
+        modalEngineBadge.textContent = `⚠️ ${eng.replace('Gemini Cloud Vision ', '')}`;
+        modalEngineBadge.style.background = '#fef3c7';
+        modalEngineBadge.style.color = '#92400e';
       } else {
-        modalEngineBadge.textContent = '✨ Gemini Cloud Vision';
+        const modelMatch = eng.match(/\(([^)]+)\)/);
+        modalEngineBadge.textContent = modelMatch
+          ? `✨ Gemini Vision · ${modelMatch[1]}`
+          : '✨ Gemini Cloud Vision';
         modalEngineBadge.style.background = '#dbeafe';
         modalEngineBadge.style.color = '#1e40af';
       }
     }
 
-    // Display cloud quota / fallback warning if present
+    // Display cloud quota / fallback / flagged page warning if present
     const cloudWarnBanner = document.getElementById('modalCloudWarningBanner');
     const cloudWarnText = document.getElementById('modalCloudWarningText');
+    const flaggedChipsEl = document.getElementById('modalFlaggedPageChips');
+    const flaggedPages = data.flagged_pages || [];
+    if (flaggedChipsEl) {
+      flaggedChipsEl.innerHTML = flaggedPages.map(fp =>
+        `<button type="button" class="btn-flagged-page-chip" data-jump-page="${fp.page}" title="${escapeHtml(fp.reason || '')}">📄 Check Page ${fp.page}</button>`
+      ).join('');
+      flaggedChipsEl.querySelectorAll('[data-jump-page]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const pg = parseInt(btn.getAttribute('data-jump-page'), 10);
+          jumpToModalPage(pg);
+        });
+      });
+    }
     if (cloudWarnBanner) {
-      if (data.cloud_warning) {
+      if (data.cloud_warning || flaggedPages.length > 0) {
         cloudWarnBanner.style.display = 'flex';
         if (cloudWarnText) {
-          cloudWarnText.textContent = `Cloud Vision Notice: ${data.cloud_warning}`;
+          cloudWarnText.textContent = data.cloud_warning
+            ? `Review Needed: ${data.cloud_warning}`
+            : `${flaggedPages.length} page(s) flagged for quick manual review — click a row or page pill to view side-by-side.`;
         }
       } else {
         cloudWarnBanner.style.display = 'none';
@@ -1840,6 +1991,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     renderModalRows(rows);
     recalcModalTotal();
+    if (flaggedPages.length > 0 && modalPageUrls.length > 1) {
+      jumpToModalPage(flaggedPages[0].page);
+    } else {
+      updateModalPageDisplay();
+    }
     const partialBanner = document.getElementById('modalPartialWarning');
     const partialText = document.getElementById('modalPartialWarningText');
     if (partialBanner && data.partial_count > 0) {
@@ -1869,18 +2025,27 @@ document.addEventListener('DOMContentLoaded', () => {
   function addModalRowToTable(r = {}) {
     const tr = document.createElement('tr');
     tr.className = 'modal-task-row';
+    const rowPage = parseInt(r.page || 1, 10) || 1;
+    tr.dataset.page = String(rowPage);
 
     const defaultCart = r.cart_id || (activeCartTab !== '__ALL__' ? activeCartTab : "FC127");
     const defaultType = r.type || "Build";
     const initialDuration = (r.time_in && r.time_out) ? calculateDuration(r.time_in, r.time_out) : (r.duration || '0:00:00');
     const initialDate = r.date || (modalDate ? modalDate.value.trim() : '') || getTodayFormatted();
-    if (r.is_partial) {
-      tr.style.backgroundColor = '#fffbeb';
-      tr.style.borderLeft = '4px solid #f59e0b';
+    if (r.is_partial || initialDuration === '0:00:00') {
+      tr.classList.add('row-needs-review');
     }
 
+    const reviewNoteHtml = r.review_reason
+      ? `<div class="row-review-note">⚠️ ${escapeHtml(r.review_reason)}</div>`
+      : '';
+
     tr.innerHTML = `
-      <td><input type="text" class="row-input-compact row-task" value="${escapeHtml(r.task || '')}" placeholder="Task description"></td>
+      <td><button type="button" class="btn-page-jump ${r.is_partial ? 'flagged' : ''}" title="Show Page ${rowPage} beside this entry">P${rowPage}</button></td>
+      <td>
+        <input type="text" class="row-input-compact row-task" value="${escapeHtml(r.task || '')}" placeholder="Task description">
+        ${reviewNoteHtml}
+      </td>
       <td><input type="text" list="taskCodesDatalist" class="row-input-compact row-code" value="${escapeHtml(r.code || '')}" placeholder="e.g. S6" style="text-transform: uppercase;"></td>
       <td><input type="text" class="row-input-compact row-category" value="${escapeHtml(r.category || 'Misc.')}"></td>
       <td>
@@ -1891,12 +2056,33 @@ document.addEventListener('DOMContentLoaded', () => {
         </select>
       </td>
       <td><input type="text" class="row-input-compact row-date" value="${escapeHtml(initialDate)}" placeholder="MM/DD"></td>
-      <td><input type="text" class="row-input-compact row-timein" value="${escapeHtml(r.time_in || '08:00 AM')}" placeholder="e.g. 8:00 AM"></td>
-      <td><input type="text" class="row-input-compact row-timeout" value="${escapeHtml(r.time_out || '12:00 PM')}" placeholder="e.g. 10:45 AM"></td>
+      <td><input type="text" class="row-input-compact row-timein" value="${escapeHtml(r.time_in !== undefined ? r.time_in : '08:00 AM')}" placeholder="e.g. 8:00 AM"></td>
+      <td><input type="text" class="row-input-compact row-timeout" value="${escapeHtml(r.time_out !== undefined ? r.time_out : '12:00 PM')}" placeholder="e.g. 10:45 AM"></td>
       <td><input type="text" class="row-input-compact row-duration" value="${escapeHtml(initialDuration)}" readonly style="font-weight: 700; color: #047857; background-color: #f0fdf4; cursor: default;"></td>
-      <td><input type="text" class="row-input-compact row-cart" value="${escapeHtml(defaultCart)}" style="font-weight: 600;"></td>
-      <td style="text-align: center;"><button type="button" class="btn-remove-row" title="Delete Row">&times;</button></td>
+      <td><input type="text" list="cartTabsDatalist" class="row-input-compact row-cart" value="${escapeHtml(defaultCart)}" style="font-weight: 600;"></td>
+      <td style="text-align: center; white-space: nowrap;">
+        <button type="button" class="btn-table-action btn-dup-row btn-dup-modal-row" title="Duplicate row below" style="margin-right: 2px;">⧉</button>
+        <button type="button" class="btn-remove-row" title="Delete Row">&times;</button>
+      </td>
     `;
+
+    const pageBtn = tr.querySelector('.btn-page-jump');
+    if (pageBtn) {
+      pageBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        jumpToModalPage(rowPage);
+      });
+    }
+    tr.addEventListener('focusin', () => {
+      if (modalPageUrls.length > 1 && (modalCurrentPageIndex + 1) !== rowPage) {
+        jumpToModalPage(rowPage);
+      }
+    });
+    tr.addEventListener('click', () => {
+      if (modalPageUrls.length > 1 && (modalCurrentPageIndex + 1) !== rowPage) {
+        jumpToModalPage(rowPage);
+      }
+    });
 
     const codeInput = tr.querySelector('.row-code');
     if (codeInput) {
@@ -1939,6 +2125,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
       if (durationInput && timeInInput && timeOutInput) {
         durationInput.value = calculateDuration(timeInInput.value, timeOutInput.value);
+        if (durationInput.value === '0:00:00') {
+          tr.classList.add('row-needs-review');
+        } else {
+          tr.classList.remove('row-needs-review');
+        }
       }
       recalcModalTotal();
     }
@@ -1950,6 +2141,42 @@ document.addEventListener('DOMContentLoaded', () => {
     if (timeOutInput) {
       timeOutInput.addEventListener('input', updateRowDuration);
       timeOutInput.addEventListener('change', updateRowDuration);
+    }
+
+    const dupBtn = tr.querySelector('.btn-dup-modal-row');
+    if (dupBtn) {
+      dupBtn.addEventListener('click', () => {
+        const curTask = (tr.querySelector('.row-task') || {}).value || '';
+        const curCode = (tr.querySelector('.row-code') || {}).value || '';
+        const curCat = (tr.querySelector('.row-category') || {}).value || 'Misc.';
+        const curType = (tr.querySelector('.row-type') || {}).value || 'Build';
+        const curDate = (tr.querySelector('.row-date') || {}).value || getTodayFormatted();
+        const curOut = (tr.querySelector('.row-timeout') || {}).value || '';
+        const curCart = (tr.querySelector('.row-cart') || {}).value || 'FC127';
+        const cloneSeed = {
+          page: rowPage,
+          task: curTask,
+          code: curCode,
+          category: curCat,
+          type: curType,
+          date: curDate,
+          time_in: curOut || ((tr.querySelector('.row-timein') || {}).value || '08:00 AM'),
+          time_out: '',
+          duration: '0:00:00',
+          cart_id: curCart,
+        };
+        const prevCount = modalRowsTableBody ? modalRowsTableBody.children.length : 0;
+        addModalRowToTable(cloneSeed);
+        if (modalRowsTableBody && modalRowsTableBody.children.length > prevCount) {
+          const newTr = modalRowsTableBody.lastElementChild;
+          if (newTr && tr.nextSibling !== newTr) {
+            modalRowsTableBody.insertBefore(newTr, tr.nextSibling);
+          }
+          const toutFocus = newTr ? newTr.querySelector('.row-timeout') : null;
+          if (toutFocus) toutFocus.focus();
+        }
+        recalcModalTotal();
+      });
     }
 
     const removeBtn = tr.querySelector('.btn-remove-row');
@@ -2056,6 +2283,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (tin && tout && durEl) {
           durEl.value = calculateDuration(tin, tout);
         }
+        tr.classList.remove('row-needs-review');
         tr.style.backgroundColor = '';
         tr.style.borderLeft = '';
       });
@@ -2097,23 +2325,27 @@ document.addEventListener('DOMContentLoaded', () => {
       const res = await fetch('/api/app/check-update');
       const data = await res.json();
       if (data && data.is_update_available) {
-        const confirmMsg = `🚀 New Update Available from GitHub!\n\nVersion: ${data.latest_version}\n${data.release_notes ? data.release_notes + '\n\n' : ''}Would you like to install this update now?`;
-        if (confirm(confirmMsg)) {
-          showToast("⬇️ Pulling latest updates from GitHub... Please wait.", 8000);
+        const ok = await confirmDialog({
+          title: 'New Update Available',
+          message: `Version: ${data.latest_version}\n${data.release_notes ? data.release_notes + '\n\n' : ''}Install this update from GitHub now?`,
+          confirmText: 'Install Update',
+        });
+        if (ok) {
+          showToast("⬇️ Pulling latest updates from GitHub... Please wait.", 'info', 8000);
           const upRes = await fetch('/api/app/update', { method: 'POST' });
           const upData = await upRes.json();
           if (upData.status === 'success') {
-            alert(upData.message || 'Updated successfully! Reloading...');
-            window.location.reload();
+            showToast(upData.message || 'Updated successfully! Reloading...', 'success');
+            setTimeout(() => window.location.reload(), 900);
           } else {
-            alert('Update Notice:\n' + (upData.message || 'Could not automatically apply update.'));
+            showToast(upData.message || 'Could not automatically apply update.', 'error', 5000);
           }
         }
       } else {
         showToast(`✓ AFCR Timesheet v${data.current_version || '2.1.0'} is up to date!`);
       }
     } catch (err) {
-      alert('Could not check updates: ' + err.message);
+      showToast('Could not check updates: ' + err.message, 'error');
     }
   }
 
@@ -2131,7 +2363,8 @@ document.addEventListener('DOMContentLoaded', () => {
       let hasValidationError = false;
       let errorMsg = "";
 
-      trs.forEach((tr, idx) => {
+      for (let idx = 0; idx < trs.length; idx++) {
+        const tr = trs[idx];
         const taskEl = tr.querySelector('.row-task');
         const codeEl = tr.querySelector('.row-code');
         const catEl = tr.querySelector('.row-category');
@@ -2156,14 +2389,14 @@ document.addEventListener('DOMContentLoaded', () => {
           hasValidationError = true;
           errorMsg = `Row #${idx + 1} is missing a Start Time.`;
           if (tinEl && typeof tinEl.focus === 'function') tinEl.focus();
-          return;
+          break;
         }
 
         if (!toutVal) {
           hasValidationError = true;
           errorMsg = `Row #${idx + 1} is missing an End Time.`;
           if (toutEl && typeof toutEl.focus === 'function') toutEl.focus();
-          return;
+          break;
         }
 
         rows.push({
@@ -2177,63 +2410,63 @@ document.addEventListener('DOMContentLoaded', () => {
           duration: durVal || "0:00:00",
           cart_id: cartVal
         });
-      });
-
-    if (hasValidationError) {
-      alert(`Validation Warning:\n${errorMsg}`);
-      return;
-    }
-
-    if (rows.length === 0) {
-      alert('Please add at least one task row.');
-      return;
-    }
-
-    const workerNameVal = modalWorkerName.value.trim();
-    if (!workerNameVal) {
-      alert('Please enter or confirm the Worker Name.');
-      modalWorkerName.focus();
-      return;
-    }
-
-    const payload = {
-      source: "Office Scanner",
-      worker_name: workerNameVal,
-      date: modalDate.value.trim() || getTodayFormatted(),
-      rows: rows,
-      image_name: currentDesktopImageName,
-      raw_text: currentDesktopRawText
-    };
-
-    btnSaveModal.disabled = true;
-    btnSaveModal.textContent = "Saving to Google Sheets & Excel...";
-
-    try {
-      const res = await fetch('/api/submit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      const result = await res.json();
-      btnSaveModal.disabled = false;
-      btnSaveModal.textContent = "Save & Sync to Google Sheets & Excel";
-
-      if (res.ok && result.status === 'success') {
-        closeModal();
-        loadCartSummaries();
-        loadCartData(activeCartTab !== '__ALL__' ? activeCartTab : "FC127");
-        loadGoogleSheetsStatus();
-        const tabsUpdated = (result.tabs_updated || []).join(', ');
-        showToast(`✓ Successfully saved ${result.rows_saved} entries to [${tabsUpdated}]!`);
-      } else {
-        alert(result.message || 'Error saving timesheet.');
       }
-    } catch (e) {
-      btnSaveModal.disabled = false;
-      btnSaveModal.textContent = "Save & Sync to Google Sheets & Excel";
-      alert('Failed to submit timesheet.');
-    }
-  });
+
+      if (hasValidationError) {
+        showToast(errorMsg, 'error');
+        return;
+      }
+
+      if (rows.length === 0) {
+        showToast('Please add at least one task row.', 'error');
+        return;
+      }
+
+      const workerNameVal = modalWorkerName.value.trim();
+      if (!workerNameVal) {
+        showToast('Please enter or confirm the Worker Name.', 'error');
+        modalWorkerName.focus();
+        return;
+      }
+
+      const payload = {
+        source: "Office Scanner",
+        worker_name: workerNameVal,
+        date: modalDate.value.trim() || getTodayFormatted(),
+        rows: rows,
+        image_name: currentDesktopImageName,
+        raw_text: currentDesktopRawText
+      };
+
+      btnSaveModal.disabled = true;
+      btnSaveModal.textContent = "Saving & Syncing...";
+
+      try {
+        const res = await fetch('/api/submit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const result = await res.json();
+        btnSaveModal.disabled = false;
+        btnSaveModal.textContent = "Save & Sync to Google Sheets & CSV";
+
+        if (res.ok && result.status === 'success') {
+          closeModal();
+          loadCartSummaries();
+          loadCartData(activeCartTab !== '__ALL__' ? activeCartTab : "FC127");
+          loadGoogleSheetsStatus();
+          const tabsUpdated = (result.tabs_updated || []).join(', ');
+          showToast(`✓ Successfully saved ${result.rows_saved} entries to [${tabsUpdated}]!`);
+        } else {
+          showToast(result.message || 'Error saving timesheet.', 'error');
+        }
+      } catch (e) {
+        btnSaveModal.disabled = false;
+        btnSaveModal.textContent = "Save & Sync to Google Sheets & CSV";
+        showToast('Failed to submit timesheet.', 'error');
+      }
+    });
   }
 
   // ==========================================
@@ -2258,14 +2491,18 @@ document.addEventListener('DOMContentLoaded', () => {
           btnOpenSpreadsheetLink.classList.remove('hidden');
         }
         if (btnSyncAllSheets) btnSyncAllSheets.classList.remove('hidden');
+        if (btnReconnectGoogleBanner) btnReconnectGoogleBanner.classList.add('hidden');
       } else {
         if (dot) dot.className = 'sync-dot warning';
-        if (googleSheetsBadgeText) googleSheetsBadgeText.textContent = `Google Sheet: Setup Required`;
-        if (gsheetStatusTitle) gsheetStatusTitle.textContent = "Google Sheets: Credentials Needed";
-        if (gsheetStatusSub) gsheetStatusSub.textContent = data.error || "Click 'Configure' to connect your shared Google Sheet.";
+        if (googleSheetsBadgeText) googleSheetsBadgeText.textContent = data.oauth_expired ? 'Google: Reconnect Needed' : 'Google Sheet: Setup Required';
+        if (gsheetStatusTitle) gsheetStatusTitle.textContent = data.oauth_expired ? 'Google Sign-In Expired' : 'Google Sheets: Credentials Needed';
+        if (gsheetStatusSub) gsheetStatusSub.textContent = data.error || "Click 'Google Sheets' to connect your shared Google Sheet.";
         if (googleSheetsBanner) googleSheetsBanner.classList.add('warning');
         if (btnOpenSpreadsheetLink) btnOpenSpreadsheetLink.classList.add('hidden');
         if (btnSyncAllSheets) btnSyncAllSheets.classList.add('hidden');
+        if (btnReconnectGoogleBanner) {
+          btnReconnectGoogleBanner.classList.toggle('hidden', !data.oauth_expired);
+        }
       }
 
       if (data.settings) {
@@ -2296,6 +2533,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (btnOpenGoogleSettings) btnOpenGoogleSettings.addEventListener('click', openGoogleSettings);
   if (btnConfigureGoogleSheets) btnConfigureGoogleSheets.addEventListener('click', openGoogleSettings);
+  if (btnReconnectGoogleBanner) {
+    btnReconnectGoogleBanner.addEventListener('click', () => {
+      openGoogleSettings();
+      if (typeof window.gsShowTab === 'function') window.gsShowTab('oauth');
+      if (typeof window.gsLoadWizardState === 'function') window.gsLoadWizardState();
+    });
+  }
   if (btnCheckGoogleSync) btnCheckGoogleSync.addEventListener('click', openGoogleSettings);
 
   if (btnCloseGoogleModal) btnCloseGoogleModal.addEventListener('click', closeGoogleSettings);
@@ -2321,7 +2565,7 @@ document.addEventListener('DOMContentLoaded', () => {
           showToast('Google Sheets settings saved.');
         }
       } catch (e) {
-        alert('Failed to save settings.');
+        showToast('Failed to save settings.', 'error');
       }
     });
   }
@@ -2398,10 +2642,10 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           loadGoogleSheetsStatus();
         } else {
-          alert(data.message || 'Upload failed.');
+          showToast(data.message || 'Upload failed.', 'error');
         }
       } catch (e) {
-        alert('Upload error.');
+        showToast('Upload error.', 'error');
       }
     });
   }
@@ -2420,10 +2664,10 @@ document.addEventListener('DOMContentLoaded', () => {
       if (res.ok && data.status === 'success') {
         showToast('📂 Opened AFCR_Scans folder on Desktop', 'info');
       } else {
-        alert('Could not open folder: ' + (data.message || 'Unknown error'));
+        showToast('Could not open folder: ' + (data.message || 'Unknown error'), 'error');
       }
     } catch (e) {
-      alert('Could not trigger desktop folder open.');
+      showToast('Could not trigger desktop folder open.', 'error');
     } finally {
       setTimeout(() => { isOpeningFolder = false; }, 600);
     }
@@ -2434,53 +2678,18 @@ document.addEventListener('DOMContentLoaded', () => {
     btnOpenFolder.addEventListener('click', triggerScansFolder);
   }
 
-  function calculateDuration(tInStr, tOutStr) {
-    function parseToMinutes(s) {
-      if (!s) return null;
-      s = s.toLowerCase().replace(/\s+/g, '');
-      const isPm = s.includes('pm') || (s.includes('p') && !s.includes('am'));
-      const isAm = s.includes('am');
-      const clean = s.replace(/[^0-9:]/g, '');
-      let hrs = 0, mins = 0;
-      if (clean.includes(':')) {
-        const p = clean.split(':');
-        hrs = parseInt(p[0]) || 0;
-        mins = parseInt(p[1]) || 0;
-      } else if (clean.length >= 3) {
-        hrs = parseInt(clean.slice(0, -2)) || 0;
-        mins = parseInt(clean.slice(-2)) || 0;
-      } else {
-        hrs = parseInt(clean) || 0;
-      }
-      if (!isPm && !isAm) {
-        if (hrs === 12 || (hrs >= 1 && hrs <= 5)) hrs += 12;
-      } else {
-        if (isPm && hrs < 12) hrs += 12;
-        if (isAm && hrs === 12) hrs = 0;
-      }
-      return (hrs * 60) + mins;
-    }
-
-    const inMin = parseToMinutes(tInStr);
-    const outMin = parseToMinutes(tOutStr);
-    if (inMin === null || outMin === null) return "0:00:00";
-
-    let diff = outMin - inMin;
-    if (diff <= 0 && outMin < 720) {
-      diff = (outMin + 720) - inMin;
-    }
-    if (diff < 0) diff += 1440;
-
-    const hrs = Math.floor(diff / 60);
-    const mins = diff % 60;
-    return `${hrs}:${String(mins).padStart(2, '0')}:00`;
-  }
+  // calculateDuration provided by AFCRUtils (ui_helpers.js)
 
   if (btnSyncAllSheets) {
     btnSyncAllSheets.addEventListener('click', async () => {
-      if (!confirm('Sync all 11 Food Cart trailer tabs into your Google Sheet? This will make sure Google Sheets has all tabs and rows.')) return;
+      const ok = await confirmDialog({
+        title: 'Push All Tabs to Google Sheets?',
+        message: 'Sync all Food Cart trailer tabs into your Google Sheet so tabs and rows match?',
+        confirmText: 'Sync All Tabs',
+      });
+      if (!ok) return;
       btnSyncAllSheets.disabled = true;
-      btnSyncAllSheets.innerHTML = '⏳ Syncing 11 tabs...';
+      btnSyncAllSheets.innerHTML = '⏳ Syncing tabs...';
       try {
         const res = await fetch('/api/google-sheets/sync-all', { method: 'POST' });
         const d = await res.json();
@@ -2488,10 +2697,10 @@ document.addEventListener('DOMContentLoaded', () => {
           showToast(`✓ Successfully synced ${d.count} cart tabs to Google Sheets!`, 'success');
           loadGoogleSheetsStatus();
         } else {
-          alert('Sync alert: ' + (d.errors || []).join('\n'));
+          showToast('Sync alert: ' + (d.errors || []).join(', '), 'error', 5000);
         }
       } catch (e) {
-        alert('Failed to sync all tabs: ' + e.message);
+        showToast('Failed to sync all tabs: ' + e.message, 'error');
       } finally {
         btnSyncAllSheets.disabled = false;
         btnSyncAllSheets.innerHTML = '🔄 Push All Tabs to Sheet';
@@ -2503,18 +2712,9 @@ document.addEventListener('DOMContentLoaded', () => {
   // Power-User Keyboard Shortcuts
   // ==========================================
   document.addEventListener('keydown', (e) => {
-    // 1. Esc closes any active modal
-    if (e.key === 'Escape') {
-      const modals = [manualEntryModal, quickAddRowModal, editRowModal, desktopVerifyModal, googleSettingsModal, workerQRModal, taskCodesModal];
-      modals.forEach(m => {
-        if (m && !m.classList.contains('hidden')) {
-          m.classList.add('hidden');
-        }
-      });
-      return;
-    }
+    // Esc closing is handled globally in ui_helpers.js.
 
-    // 2. Ctrl+Enter or Cmd+Enter submits the open modal
+    // 1. Ctrl+Enter or Cmd+Enter submits the open modal
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       if (manualEntryModal && !manualEntryModal.classList.contains('hidden')) {
         e.preventDefault();
@@ -2618,7 +2818,13 @@ document.addEventListener('DOMContentLoaded', () => {
       rosterBadgesList.querySelectorAll('[data-del-worker]').forEach(btn => {
         btn.addEventListener('click', async (e) => {
           const name = e.currentTarget.getAttribute('data-del-worker');
-          if (confirm(`Remove "${name}" from worker roster?`)) {
+          const ok = await confirmDialog({
+            title: 'Remove Worker?',
+            message: `Remove "${name}" from the worker roster?`,
+            confirmText: 'Remove',
+            danger: true,
+          });
+          if (ok) {
             await deleteWorkerFromRoster(name);
           }
         });
@@ -2636,7 +2842,13 @@ document.addEventListener('DOMContentLoaded', () => {
       trailerBadgesList.querySelectorAll('[data-del-trailer]').forEach(btn => {
         btn.addEventListener('click', async (e) => {
           const tab = e.currentTarget.getAttribute('data-del-trailer');
-          if (confirm(`Remove "${tab}" from trailer tabs?`)) {
+          const ok = await confirmDialog({
+            title: 'Remove Trailer Tab?',
+            message: `Remove "${tab}" from configured trailer tabs?`,
+            confirmText: 'Remove',
+            danger: true,
+          });
+          if (ok) {
             await deleteTrailerTab(tab);
           }
         });
@@ -2662,10 +2874,10 @@ document.addEventListener('DOMContentLoaded', () => {
           renderRosterManager();
           showToast(`✓ Added ${name} to team roster!`);
         } else {
-          alert(data.message || 'Could not add worker');
+          showToast(data.message || 'Could not add worker', 'error');
         }
       } catch (err) {
-        alert('Network error adding worker');
+        showToast('Network error adding worker', 'error');
       }
     });
     inputNewWorkerName.addEventListener('keydown', (e) => {
@@ -2690,10 +2902,10 @@ document.addEventListener('DOMContentLoaded', () => {
         renderRosterManager();
         showToast(`✓ Removed ${name} from roster`);
       } else {
-        alert(data.message || 'Could not remove worker');
+        showToast(data.message || 'Could not remove worker', 'error');
       }
     } catch (err) {
-      alert('Network error removing worker');
+      showToast('Network error removing worker', 'error');
     }
   }
 
@@ -2715,10 +2927,10 @@ document.addEventListener('DOMContentLoaded', () => {
         switchCartTab(data.cart_id);
         showToast(`✓ Created trailer tab ${data.cart_id}!`);
       } else {
-        alert(data.message || 'Could not create trailer tab');
+        showToast(data.message || 'Could not create trailer tab', 'error');
       }
     } catch (err) {
-      alert('Network error creating trailer tab');
+      showToast('Network error creating trailer tab', 'error');
     }
   }
 
@@ -2743,12 +2955,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (isPromptingTrailerTab) return;
     isPromptingTrailerTab = true;
     try {
-      const promptName = prompt('Enter new Food Cart / Trailer number (e.g. FC131):');
+      const promptName = await promptDialog({
+        title: 'New Food Cart / Trailer Tab',
+        message: 'Enter the trailer number or tab name (e.g. FC131 or Special Build):',
+        placeholder: 'e.g. FC131',
+        confirmText: 'Add Trailer',
+      });
       if (promptName && promptName.trim()) {
         await createTrailerTab(promptName.trim());
       }
     } finally {
-      setTimeout(() => { isPromptingTrailerTab = false; }, 400);
+      setTimeout(() => { isPromptingTrailerTab = false; }, 250);
     }
   }
   window.quickAddTrailerTabPrompt = quickAddTrailerTabPrompt;
@@ -2775,10 +2992,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         showToast(`✓ Removed trailer tab ${tabName}`);
       } else {
-        alert(data.message || 'Could not remove trailer tab');
+        showToast(data.message || 'Could not remove trailer tab', 'error');
       }
     } catch (err) {
-      alert('Network error removing trailer tab');
+      showToast('Network error removing trailer tab', 'error');
     }
   }
 
@@ -2824,7 +3041,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const message = (feedbackMessage ? feedbackMessage.value : '').trim();
 
     if (!message) {
-      alert('Please enter your notes or feedback before sending.');
+      showToast('Please enter your notes or feedback before sending.', 'error');
       if (feedbackMessage) feedbackMessage.focus();
       return;
     }
@@ -2855,7 +3072,7 @@ document.addEventListener('DOMContentLoaded', () => {
       );
 
       const mailtoUrl = `mailto:${emailTo}?subject=${emailSubject}&body=${emailBody}`;
-      
+
       // Try opening mailto link
       window.location.href = mailtoUrl;
 
@@ -2875,30 +3092,20 @@ document.addEventListener('DOMContentLoaded', () => {
     btnSendFeedbackEmail.addEventListener('click', () => submitFeedback(true));
   }
 
-  function escapeHtml(str) {
-    if (str === null || str === undefined) return '';
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-});
-
-
   // ==========================================
   // Clear All Test Entries Handler (Req 1)
   // ==========================================
   const btnClearAllEntries = document.getElementById('btnClearAllEntries');
   if (btnClearAllEntries) {
     btnClearAllEntries.addEventListener('click', async () => {
-      const confirmed = confirm(
-        "⚠️ ARE YOU SURE YOU WANT TO CLEAR ALL TEST ENTRIES?\n\n" +
-        "This will clear all logged timesheet rows across all cart tabs so you can start completely fresh with production entries.\n\n" +
-        "A timestamped backup of your current workbook will be saved automatically to AFCR_Scans/Exports/.\n\n" +
-        "Click OK to proceed with clearing all test data."
-      );
+      const confirmed = await confirmDialog({
+        title: 'Clear All Test Entries?',
+        message:
+          'This will clear all logged timesheet rows across ALL cart tabs so you can start fresh with production entries.\n\n' +
+          'A timestamped backup CSV will be saved automatically to AFCR_Scans/Exports/.',
+        confirmText: 'Clear All Entries',
+        danger: true,
+      });
       if (!confirmed) return;
 
       btnClearAllEntries.disabled = true;
@@ -2911,20 +3118,22 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         const data = await resp.json();
         if (resp.ok && data.status === 'success') {
-          alert(
-            `✅ SUCCESS!\n\nAll timesheet rows cleared across ${data.cleared_tabs ? data.cleared_tabs.length : 'all'} cart tabs.\n\n` +
-            `Safety backup created:\n${data.backup_name || 'FC_TIMES_backup.xlsx'}\n(Saved in AFCR_Scans/Exports/)`
+          showToast(
+            `✓ Cleared all entries across ${data.cleared_tabs ? data.cleared_tabs.length : 'all'} tabs (backup: ${data.backup_name || 'saved'})`,
+            'success',
+            5000
           );
-          if (typeof loadCartTabs === 'function') loadCartTabs();
-          if (typeof loadHistory === 'function') loadHistory();
-          if (typeof loadCartData === 'function' && activeCartTab) {
+          loadCartSummaries();
+          if (activeCartTab === '__ALL__') {
+            loadAuditLog();
+          } else if (activeCartTab) {
             loadCartData(activeCartTab);
           }
         } else {
-          alert("❌ Error: " + (data.message || "Failed to clear entries."));
+          showToast(data.message || 'Failed to clear entries.', 'error');
         }
       } catch (err) {
-        alert("❌ Network Error: " + err.message);
+        showToast('Network Error: ' + err.message, 'error');
       } finally {
         btnClearAllEntries.disabled = false;
         btnClearAllEntries.innerHTML = `
@@ -2937,204 +3146,210 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // ==========================================
-  // AI Vision & OCR Settings Modal Logic
-  // ==========================================
-  const aiSettingsModal = document.getElementById('aiSettingsModal');
-  const btnOpenAiSettings = document.getElementById('btnOpenAiSettings');
-  const scanAiBadge = document.getElementById('scanAiBadge');
-  const btnCloseAiModal = document.getElementById('btnCloseAiModal');
-  const btnCloseAiModalBtn = document.getElementById('btnCloseAiModalBtn');
-  const engineCloud = document.getElementById('engineCloud');
-  const engineLocal = document.getElementById('engineLocal');
-  const lblEngineCloud = document.getElementById('lblEngineCloud');
-  const lblEngineLocal = document.getElementById('lblEngineLocal');
-  const geminiConfigSection = document.getElementById('geminiConfigSection');
-  const inputGeminiApiKey = document.getElementById('inputGeminiApiKey');
-  const btnToggleApiKeyVisibility = document.getElementById('btnToggleApiKeyVisibility');
-  const selectGeminiModel = document.getElementById('selectGeminiModel');
-  const btnTestGeminiKey = document.getElementById('btnTestGeminiKey');
-  const aiTestFeedback = document.getElementById('aiTestFeedback');
-  const btnSaveAiSettings = document.getElementById('btnSaveAiSettings');
+  // escapeHtml provided by AFCRUtils (ui_helpers.js)
+});
 
-  function updateEngineRadioVisuals() {
-    if (engineCloud && engineCloud.checked) {
-      if (lblEngineCloud) {
-        lblEngineCloud.style.borderColor = '#3b82f6';
-        lblEngineCloud.style.background = '#eff6ff';
-      }
-      if (lblEngineLocal) {
-        lblEngineLocal.style.borderColor = '#d1d5db';
-        lblEngineLocal.style.background = '#f9fafb';
-      }
-      if (geminiConfigSection) geminiConfigSection.style.opacity = '1';
-    } else {
-      if (lblEngineLocal) {
-        lblEngineLocal.style.borderColor = '#3b82f6';
-        lblEngineLocal.style.background = '#eff6ff';
-      }
-      if (lblEngineCloud) {
-        lblEngineCloud.style.borderColor = '#d1d5db';
-        lblEngineCloud.style.background = '#f9fafb';
-      }
+// ==========================================
+// AI Vision & OCR Settings Modal Logic
+// ==========================================
+const aiSettingsModal = document.getElementById('aiSettingsModal');
+const btnOpenAiSettings = document.getElementById('btnOpenAiSettings');
+const scanAiBadge = document.getElementById('scanAiBadge');
+const btnCloseAiModal = document.getElementById('btnCloseAiModal');
+const btnCloseAiModalBtn = document.getElementById('btnCloseAiModalBtn');
+const engineCloud = document.getElementById('engineCloud');
+const engineLocal = document.getElementById('engineLocal');
+const lblEngineCloud = document.getElementById('lblEngineCloud');
+const lblEngineLocal = document.getElementById('lblEngineLocal');
+const geminiConfigSection = document.getElementById('geminiConfigSection');
+const inputGeminiApiKey = document.getElementById('inputGeminiApiKey');
+const btnToggleApiKeyVisibility = document.getElementById('btnToggleApiKeyVisibility');
+const selectGeminiModel = document.getElementById('selectGeminiModel');
+const btnTestGeminiKey = document.getElementById('btnTestGeminiKey');
+const aiTestFeedback = document.getElementById('aiTestFeedback');
+const btnSaveAiSettings = document.getElementById('btnSaveAiSettings');
+
+function updateEngineRadioVisuals() {
+  if (engineCloud && engineCloud.checked) {
+    if (lblEngineCloud) {
+      lblEngineCloud.style.borderColor = '#3b82f6';
+      lblEngineCloud.style.background = '#eff6ff';
+    }
+    if (lblEngineLocal) {
+      lblEngineLocal.style.borderColor = '#d1d5db';
+      lblEngineLocal.style.background = '#f9fafb';
+    }
+    if (geminiConfigSection) geminiConfigSection.style.opacity = '1';
+  } else {
+    if (lblEngineLocal) {
+      lblEngineLocal.style.borderColor = '#3b82f6';
+      lblEngineLocal.style.background = '#eff6ff';
+    }
+    if (lblEngineCloud) {
+      lblEngineCloud.style.borderColor = '#d1d5db';
+      lblEngineCloud.style.background = '#f9fafb';
     }
   }
+}
 
-  if (engineCloud) engineCloud.addEventListener('change', updateEngineRadioVisuals);
-  if (engineLocal) engineLocal.addEventListener('change', updateEngineRadioVisuals);
+if (engineCloud) engineCloud.addEventListener('change', updateEngineRadioVisuals);
+if (engineLocal) engineLocal.addEventListener('change', updateEngineRadioVisuals);
 
-  if (btnToggleApiKeyVisibility && inputGeminiApiKey) {
-    btnToggleApiKeyVisibility.addEventListener('click', () => {
-      if (inputGeminiApiKey.type === 'password') {
-        inputGeminiApiKey.type = 'text';
-        btnToggleApiKeyVisibility.textContent = '🔒';
+if (btnToggleApiKeyVisibility && inputGeminiApiKey) {
+  btnToggleApiKeyVisibility.addEventListener('click', () => {
+    if (inputGeminiApiKey.type === 'password') {
+      inputGeminiApiKey.type = 'text';
+      btnToggleApiKeyVisibility.textContent = '🔒';
+    } else {
+      inputGeminiApiKey.type = 'password';
+      btnToggleApiKeyVisibility.textContent = '👁️';
+    }
+  });
+}
+
+async function openAiSettingsModal() {
+  if (!aiSettingsModal) return;
+  aiSettingsModal.classList.remove('hidden');
+  if (aiTestFeedback) aiTestFeedback.style.display = 'none';
+
+  try {
+    const resp = await fetch('/api/ai/settings');
+    const data = await resp.json();
+    if (data.status === 'success') {
+      if (data.ocr_engine_type === 'local') {
+        if (engineLocal) engineLocal.checked = true;
       } else {
-        inputGeminiApiKey.type = 'password';
-        btnToggleApiKeyVisibility.textContent = '👁️';
+        if (engineCloud) engineCloud.checked = true;
       }
-    });
+      if (selectGeminiModel && data.gemini_model) {
+        selectGeminiModel.value = data.gemini_model;
+      }
+      if (inputGeminiApiKey) {
+        if (data.gemini_api_key_set) {
+          inputGeminiApiKey.placeholder = `Configured (${data.gemini_api_key_masked}) — enter new key to replace`;
+          inputGeminiApiKey.value = '';
+        } else {
+          inputGeminiApiKey.placeholder = 'Paste your API key here (AIzaSy...)';
+          inputGeminiApiKey.value = '';
+        }
+      }
+      updateEngineRadioVisuals();
+    }
+  } catch (err) {
+    console.warn("Failed to load AI settings:", err);
   }
+}
 
-  async function openAiSettingsModal() {
-    if (!aiSettingsModal) return;
-    aiSettingsModal.classList.remove('hidden');
-    if (aiTestFeedback) aiTestFeedback.style.display = 'none';
+function closeAiSettingsModal() {
+  if (aiSettingsModal) aiSettingsModal.classList.add('hidden');
+}
+
+if (btnOpenAiSettings) btnOpenAiSettings.addEventListener('click', openAiSettingsModal);
+if (scanAiBadge) scanAiBadge.addEventListener('click', openAiSettingsModal);
+if (btnCloseAiModal) btnCloseAiModal.addEventListener('click', closeAiSettingsModal);
+if (btnCloseAiModalBtn) btnCloseAiModalBtn.addEventListener('click', closeAiSettingsModal);
+
+if (btnTestGeminiKey) {
+  btnTestGeminiKey.addEventListener('click', async () => {
+    const keyVal = inputGeminiApiKey ? inputGeminiApiKey.value.trim() : '';
+    const modelVal = selectGeminiModel ? selectGeminiModel.value : 'gemini-4-hydrogen';
+
+    btnTestGeminiKey.disabled = true;
+    btnTestGeminiKey.textContent = 'Testing connection...';
+    if (aiTestFeedback) {
+      aiTestFeedback.style.display = 'block';
+      aiTestFeedback.style.background = '#f3f4f6';
+      aiTestFeedback.style.color = '#374151';
+      aiTestFeedback.textContent = 'Contacting Google Gemini API...';
+    }
 
     try {
-      const resp = await fetch('/api/ai/settings');
-      const data = await resp.json();
-      if (data.status === 'success') {
-        if (data.ocr_engine_type === 'local') {
-          if (engineLocal) engineLocal.checked = true;
-        } else {
-          if (engineCloud) engineCloud.checked = true;
+      const resp = await fetch('/api/ai/test-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gemini_api_key: keyVal, gemini_model: modelVal })
+      });
+      const resData = await resp.json();
+      if (resp.ok && resData.status === 'success') {
+        if (aiTestFeedback) {
+          aiTestFeedback.style.background = '#ecfdf5';
+          aiTestFeedback.style.color = '#065f46';
+          aiTestFeedback.innerHTML = `<strong>✅ Success:</strong> ${resData.message}`;
         }
-        if (selectGeminiModel && data.gemini_model) {
-          selectGeminiModel.value = data.gemini_model;
-        }
-        if (inputGeminiApiKey) {
-          if (data.gemini_api_key_set) {
-            inputGeminiApiKey.placeholder = `Configured (${data.gemini_api_key_masked}) — enter new key to replace`;
-            inputGeminiApiKey.value = '';
-          } else {
-            inputGeminiApiKey.placeholder = 'Paste your API key here (AIzaSy...)';
-            inputGeminiApiKey.value = '';
-          }
-        }
-        updateEngineRadioVisuals();
-      }
-    } catch (err) {
-      console.warn("Failed to load AI settings:", err);
-    }
-  }
-
-  function closeAiSettingsModal() {
-    if (aiSettingsModal) aiSettingsModal.classList.add('hidden');
-  }
-
-  if (btnOpenAiSettings) btnOpenAiSettings.addEventListener('click', openAiSettingsModal);
-  if (scanAiBadge) scanAiBadge.addEventListener('click', openAiSettingsModal);
-  if (btnCloseAiModal) btnCloseAiModal.addEventListener('click', closeAiSettingsModal);
-  if (btnCloseAiModalBtn) btnCloseAiModalBtn.addEventListener('click', closeAiSettingsModal);
-
-  if (btnTestGeminiKey) {
-    btnTestGeminiKey.addEventListener('click', async () => {
-      const keyVal = inputGeminiApiKey ? inputGeminiApiKey.value.trim() : '';
-      const modelVal = selectGeminiModel ? selectGeminiModel.value : 'gemini-flash-lite-latest';
-
-      btnTestGeminiKey.disabled = true;
-      btnTestGeminiKey.textContent = 'Testing connection...';
-      if (aiTestFeedback) {
-        aiTestFeedback.style.display = 'block';
-        aiTestFeedback.style.background = '#f3f4f6';
-        aiTestFeedback.style.color = '#374151';
-        aiTestFeedback.textContent = 'Contacting Google Gemini API...';
-      }
-
-      try {
-        const resp = await fetch('/api/ai/test-key', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ gemini_api_key: keyVal, gemini_model: modelVal })
-        });
-        const resData = await resp.json();
-        if (resp.ok && resData.status === 'success') {
-          if (aiTestFeedback) {
-            aiTestFeedback.style.background = '#ecfdf5';
-            aiTestFeedback.style.color = '#065f46';
-            aiTestFeedback.innerHTML = `<strong>✅ Success:</strong> ${resData.message}`;
-          }
-        } else {
-          if (aiTestFeedback) {
-            aiTestFeedback.style.background = '#fef2f2';
-            aiTestFeedback.style.color = '#991b1b';
-            aiTestFeedback.innerHTML = `<strong>❌ Connection Failed:</strong> ${resData.message || 'Invalid API key or network error.'}`;
-          }
-        }
-      } catch (err) {
+      } else {
         if (aiTestFeedback) {
           aiTestFeedback.style.background = '#fef2f2';
           aiTestFeedback.style.color = '#991b1b';
-          aiTestFeedback.innerHTML = `<strong>❌ Network Error:</strong> ${err.message}`;
+          aiTestFeedback.innerHTML = `<strong>❌ Connection Failed:</strong> ${resData.message || 'Invalid API key or network error.'}`;
         }
-      } finally {
-        btnTestGeminiKey.disabled = false;
-        btnTestGeminiKey.textContent = '🔌 Test Connection';
       }
-    });
-  }
+    } catch (err) {
+      if (aiTestFeedback) {
+        aiTestFeedback.style.background = '#fef2f2';
+        aiTestFeedback.style.color = '#991b1b';
+        aiTestFeedback.innerHTML = `<strong>❌ Network Error:</strong> ${err.message}`;
+      }
+    } finally {
+      btnTestGeminiKey.disabled = false;
+      btnTestGeminiKey.textContent = '🔌 Test Connection';
+    }
+  });
+}
 
-  if (btnSaveAiSettings) {
-    btnSaveAiSettings.addEventListener('click', async () => {
-      const engineVal = (engineLocal && engineLocal.checked) ? 'local' : 'cloud';
-      const keyVal = inputGeminiApiKey ? inputGeminiApiKey.value.trim() : '';
-      const modelVal = selectGeminiModel ? selectGeminiModel.value : 'gemini-flash-lite-latest';
+if (btnSaveAiSettings) {
+  btnSaveAiSettings.addEventListener('click', async () => {
+    const engineVal = (engineLocal && engineLocal.checked) ? 'local' : 'cloud';
+    const keyVal = inputGeminiApiKey ? inputGeminiApiKey.value.trim() : '';
+    const modelVal = selectGeminiModel ? selectGeminiModel.value : 'gemini-4-hydrogen';
 
-      btnSaveAiSettings.disabled = true;
-      btnSaveAiSettings.textContent = 'Saving...';
+    btnSaveAiSettings.disabled = true;
+    btnSaveAiSettings.textContent = 'Saving...';
 
-      try {
-        const payload = {
-          ocr_engine_type: engineVal,
-          gemini_model: modelVal
-        };
-        if (keyVal) {
-          payload.gemini_api_key = keyVal;
+    try {
+      const payload = {
+        ocr_engine_type: engineVal,
+        gemini_model: modelVal
+      };
+      if (keyVal) {
+        payload.gemini_api_key = keyVal;
+      }
+
+      const resp = await fetch('/api/ai/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const resData = await resp.json();
+
+      if (resp.ok && resData.status === 'success') {
+        if (selectGeminiModel && resData.gemini_model) {
+          selectGeminiModel.value = resData.gemini_model;
         }
-
-        const resp = await fetch('/api/ai/settings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        const resData = await resp.json();
-
-        if (resp.ok && resData.status === 'success') {
-          if (scanAiBadge) {
-            if (resData.ocr_engine_type === 'cloud' && resData.gemini_api_key_set) {
-              scanAiBadge.textContent = '✨ Gemini Vision Active';
-              scanAiBadge.style.background = '#dbeafe';
-              scanAiBadge.style.color = '#1e40af';
-            } else if (resData.ocr_engine_type === 'cloud') {
-              scanAiBadge.textContent = '⚠️ Gemini Key Needed';
-              scanAiBadge.style.background = '#fef3c7';
-              scanAiBadge.style.color = '#92400e';
-            } else {
-              scanAiBadge.textContent = '⚙️ Offline RapidOCR';
-              scanAiBadge.style.background = '#f3f4f6';
-              scanAiBadge.style.color = '#4b5563';
-            }
+        if (scanAiBadge) {
+          if (resData.ocr_engine_type === 'cloud' && resData.gemini_api_key_set) {
+            scanAiBadge.textContent = '✨ Gemini Vision Active';
+            scanAiBadge.style.background = '#dbeafe';
+            scanAiBadge.style.color = '#1e40af';
+          } else if (resData.ocr_engine_type === 'cloud') {
+            scanAiBadge.textContent = '⚠️ Gemini Key Needed';
+            scanAiBadge.style.background = '#fef3c7';
+            scanAiBadge.style.color = '#92400e';
+          } else {
+            scanAiBadge.textContent = '⚙️ Offline RapidOCR';
+            scanAiBadge.style.background = '#f3f4f6';
+            scanAiBadge.style.color = '#4b5563';
           }
-          closeAiSettingsModal();
-          alert("✅ AI Vision settings saved successfully!");
-        } else {
-          alert("❌ Failed to save settings: " + (resData.message || "Unknown error"));
         }
-      } catch (err) {
-        alert("❌ Error saving settings: " + err.message);
-      } finally {
-        btnSaveAiSettings.disabled = false;
-        btnSaveAiSettings.textContent = 'Save Settings';
+        closeAiSettingsModal();
+        showToast('AI Vision settings saved successfully!', 'success');
+      } else {
+        showToast('Failed to save settings: ' + (resData.message || 'Unknown error'), 'error');
       }
-    });
-  }
+    } catch (err) {
+      showToast('Error saving settings: ' + err.message, 'error');
+    } finally {
+      btnSaveAiSettings.disabled = false;
+      btnSaveAiSettings.textContent = 'Save Settings';
+    }
+  });
+}
