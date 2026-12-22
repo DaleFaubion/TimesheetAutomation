@@ -63,7 +63,7 @@ Update the relevant docs **in the same task** whenever your changes affect themâ
 - **NEVER** commit, stage, or print private credentials or API keys:
   - Ignored secret files in [`.gitignore`](.gitignore): `settings.local.json`, `google_credentials.json`, `oauth_client_secrets.json`, `oauth_token.json`, `.env`.
   - [`settings.json`](settings.json) is tracked in git and **must stay sanitized** (`"gemini_api_key": ""`). Private keys and user overrides belong in `settings.local.json` (handled by `config.save_settings()` and `updater.py`).
-- **Gemini model allowlist**: `config.get_settings()` validates `gemini_model` against an explicit allowlist in [`config.py`](config.py). If adding or changing supported models in UI/OCR, update that allowlist too.
+- **Gemini model allowlist & owner default**: `config.get_settings()` validates `gemini_model` against `SUPPORTED_GEMINI_MODELS` in [`config.py`](config.py) and pins `gemini_model` to the repository's [`settings.json`](settings.json) (`DEFAULT_GEMINI_MODEL`), ignoring local `settings.local.json` overrides so accidental UI changes don't persist across users. If adding or changing supported models in UI/OCR, update that allowlist and [`settings.json`](settings.json) too.
 
 ### Data, Sheet Schema & Live-Data Safety
 - Standard 9-column sheet format (`storage.STANDARD_HEADERS` and `codes.json`):

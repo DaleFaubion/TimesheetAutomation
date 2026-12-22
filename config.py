@@ -102,8 +102,24 @@ SUPPORTED_GEMINI_MODELS = [
 ]
 
 
+def get_repo_gemini_model() -> str:
+    """Returns the repository-configured Gemini model from settings.json."""
+    import json
+    if SETTINGS_FILE.exists():
+        try:
+            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                repo_model = str((data or {}).get("gemini_model") or "").strip()
+                if repo_model in SUPPORTED_GEMINI_MODELS:
+                    return repo_model
+        except Exception:
+            pass
+    return DEFAULT_GEMINI_MODEL
+
+
 def get_settings() -> dict:
     import json
+    repo_model = get_repo_gemini_model()
     default_settings = {
         "google_sheets_enabled": True,
         "google_sheet_id_or_url": "",
@@ -111,49 +127,50 @@ def get_settings() -> dict:
         "has_credentials": GOOGLE_CREDENTIALS_PATH.exists(),
         "ocr_engine_type": "cloud",
         "gemini_api_key": "",
-        "gemini_model": DEFAULT_GEMINI_MODEL
+        "gemini_model": repo_model,
     }
     # 1. Read base settings.json
     if SETTINGS_FILE.exists():
         try:
             with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                default_settings.update(data)
+                if isinstance(data, dict):
+                    default_settings.update(data)
         except Exception:
             pass
-    # 2. Overlay local uncommitted settings if present (protects keys across git operations)
+    # 2. Overlay local uncommitted settings (protects keys/sheet links across git updates),
+    #    while keeping gemini_model pinned to the owner-chosen repo default in settings.json.
     if LOCAL_SETTINGS_FILE.exists():
         try:
             with open(LOCAL_SETTINGS_FILE, "r", encoding="utf-8") as f:
                 local_data = json.load(f)
-                default_settings.update(local_data)
+                if isinstance(local_data, dict):
+                    local_data.pop("gemini_model", None)
+                    default_settings.update(local_data)
         except Exception:
             pass
 
-    if default_settings.get("gemini_model") not in SUPPORTED_GEMINI_MODELS:
-        default_settings["gemini_model"] = DEFAULT_GEMINI_MODEL
+    default_settings["gemini_model"] = repo_model
     default_settings["has_credentials"] = GOOGLE_CREDENTIALS_PATH.exists()
     return default_settings
+
 
 def save_settings(new_settings: dict) -> dict:
     import json
     cur = get_settings()
-    cur.update(new_settings)
+    if isinstance(new_settings, dict):
+        sanitized_updates = {k: v for k, v in new_settings.items() if k != "gemini_model"}
+        cur.update(sanitized_updates)
 
-    # 1. Save full configuration (including private API key) to gitignored local file
+    # Enforce owner-chosen repo model even if UI sends an accidental change
+    cur["gemini_model"] = get_repo_gemini_model()
+
+    # Save user-local overrides (API key, sheet URL, engine toggle) to gitignored settings.local.json
+    # without persisting gemini_model overrides or dirtying tracked settings.json.
+    local_payload = {k: v for k, v in cur.items() if k not in ("gemini_model", "has_credentials")}
     try:
         with open(LOCAL_SETTINGS_FILE, "w", encoding="utf-8") as f:
-            json.dump(cur, f, indent=2)
-    except Exception:
-        pass
-
-    # 2. Save public/general configuration to settings.json, keeping private API key sanitized
-    public_settings = dict(cur)
-    if "gemini_api_key" in public_settings:
-        public_settings["gemini_api_key"] = ""
-    try:
-        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-            json.dump(public_settings, f, indent=2)
+            json.dump(local_payload, f, indent=2)
     except Exception:
         pass
 

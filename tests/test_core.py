@@ -225,6 +225,45 @@ class TestTimeHelpers(unittest.TestCase):
         self.assertEqual(resp_bad.status_code, 400)
         self.assertEqual(resp_bad.get_json()["status"], "error")
 
+    def test_repo_gemini_model_enforced_over_local_overrides(self):
+        import updater
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            repo_settings = tmp_path / "settings.json"
+            local_settings = tmp_path / "settings.local.json"
+            repo_settings.write_text(json.dumps({
+                "gemini_api_key": "",
+                "gemini_model": "gemini-4-hydrogen",
+            }), encoding="utf-8")
+            local_settings.write_text(json.dumps({
+                "gemini_api_key": "secret-key",
+                "gemini_model": "gemini-flash-lite-latest",
+                "google_sheet_title": "Custom Sheet",
+            }), encoding="utf-8")
+
+            with mock.patch.object(config, "SETTINGS_FILE", repo_settings), \
+                 mock.patch.object(config, "LOCAL_SETTINGS_FILE", local_settings):
+                loaded = config.get_settings()
+                self.assertEqual(loaded["gemini_model"], "gemini-4-hydrogen")
+                self.assertEqual(loaded["gemini_api_key"], "secret-key")
+
+                saved = config.save_settings({"gemini_model": "gemini-flash-lite-latest", "ocr_engine_type": "cloud"})
+                self.assertEqual(saved["gemini_model"], "gemini-4-hydrogen")
+                local_disk = json.loads(local_settings.read_text(encoding="utf-8"))
+                self.assertNotIn("gemini_model", local_disk)
+                self.assertEqual(local_disk["gemini_api_key"], "secret-key")
+
+            # Verify updater.restore_user_settings purges stale gemini_model while keeping user secrets
+            with mock.patch.object(updater, "BASE_DIR", tmp_path):
+                local_settings.write_text(json.dumps({
+                    "gemini_api_key": "secret-key",
+                    "gemini_model": "gemini-flash-lite-latest",
+                }), encoding="utf-8")
+                updater.restore_user_settings()
+                restored = json.loads(local_settings.read_text(encoding="utf-8"))
+                self.assertNotIn("gemini_model", restored)
+                self.assertEqual(restored["gemini_api_key"], "secret-key")
+
     def test_cloud_ocr_normalizes_times_types_and_code_metadata(self):
         from PIL import Image
         ok_resp = mock.MagicMock(status_code=200)
@@ -572,6 +611,101 @@ class TestFlaskRoutes(unittest.TestCase):
             self.assertTrue(body["rows"][1]["is_partial"])
             self.assertEqual(len(body["flagged_pages"]), 1)
             self.assertEqual(body["flagged_pages"][0]["page"], 2)
+
+    def test_dashboard_buttons_actually_work(self):
+        import shutil
+        import subprocess
+        import threading
+        from werkzeug.serving import make_server
+
+        node_exe = shutil.which("node")
+        if not node_exe:
+            self.skipTest("Node.js runtime not available for DOM button behavior test")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            scans_dir = tmp_path / "AFCR_Scans"
+            images_dir = scans_dir / "Images"
+            exports_dir = scans_dir / "Exports"
+            images_dir.mkdir(parents=True, exist_ok=True)
+            exports_dir.mkdir(parents=True, exist_ok=True)
+            log_file = scans_dir / "logs" / "afcr_app.log"
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            log_file.write_text("2026-12-13 10:00:00 [INFO] [afcr.app] Server ready\n", encoding="utf-8")
+
+            codes_copy = tmp_path / "codes.json"
+            shutil.copy2(ROOT / "codes.json", codes_copy)
+            repo_settings = tmp_path / "settings.json"
+            repo_settings.write_text(json.dumps({
+                "google_sheets_enabled": False,
+                "ocr_engine_type": "cloud",
+                "gemini_api_key": "",
+                "gemini_model": config.DEFAULT_GEMINI_MODEL,
+            }), encoding="utf-8")
+            local_settings = tmp_path / "settings.local.json"
+            local_settings.write_text(json.dumps({"gemini_api_key": "AIzaSyTestKey123"}), encoding="utf-8")
+            csv_path = scans_dir / "afcr_timesheet_log.csv"
+            xlsx_path = scans_dir / "FC TIMES_ FC121-130.xlsx"
+
+            fake_ocr_result = {
+                "status": "success",
+                "worker_name": "Israel",
+                "date": "10/07/26",
+                "cart_id": "FC127",
+                "rows": [{
+                    "code": "S6",
+                    "task": "Grind welds",
+                    "category": "Shell",
+                    "type": "Build",
+                    "date": "10/07/26",
+                    "time_in": "07:30 AM",
+                    "time_out": "",
+                    "duration": "0:00:00",
+                    "cart_id": "FC127",
+                    "is_partial": True,
+                }],
+                "raw_text": "sample",
+                "engine": "Gemini Cloud Vision (gemini-4-hydrogen)",
+            }
+            fake_ai_ok = mock.MagicMock(status_code=200)
+
+            with mock.patch.object(config, "SCANS_DIR", scans_dir), \
+                 mock.patch.object(config, "IMAGES_DIR", images_dir), \
+                 mock.patch.object(config, "EXPORTS_DIR", exports_dir), \
+                 mock.patch.object(config, "CSV_LOG_PATH", csv_path), \
+                 mock.patch.object(config, "EXCEL_FC_WORKBOOK_PATH", xlsx_path), \
+                 mock.patch.object(config, "CODES_FILE", codes_copy), \
+                 mock.patch.object(config, "SETTINGS_FILE", repo_settings), \
+                 mock.patch.object(config, "LOCAL_SETTINGS_FILE", local_settings), \
+                 mock.patch.object(app_logger, "LOG_FILE", log_file), \
+                 mock.patch("ocr_engine.process_document_ocr", return_value=fake_ocr_result), \
+                 mock.patch("storage.sync_submission_to_google_sheets", return_value={"status": "skipped"}), \
+                 mock.patch("storage.test_google_sheets_connection", return_value={"connected": False}), \
+                 mock.patch("requests.post", return_value=fake_ai_ok), \
+                 mock.patch("os.startfile", create=True):
+                server = make_server("127.0.0.1", 0, flask_app.app, threaded=True)
+                port = server.server_port
+                t = threading.Thread(target=server.serve_forever, daemon=True)
+                t.start()
+                try:
+                    proc = subprocess.run(
+                        [node_exe, str(ROOT / "tests" / "test_buttons.js"), f"http://127.0.0.1:{port}"],
+                        cwd=str(ROOT),
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    if proc.returncode != 0:
+                        self.fail(f"Button harness failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+                    self.assertIn("ALL_BUTTONS_VERIFIED", proc.stdout)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+
+            self.assertTrue(csv_path.exists())
+            self.assertIn("Grind welds", csv_path.read_text(encoding="utf-8"))
+            self.assertIn("TestTechBtn", json.loads(codes_copy.read_text(encoding="utf-8"))["worker_roster"])
+            self.assertTrue((scans_dir / "feedback_notes.txt").exists())
 
 
 if __name__ == "__main__":

@@ -47,10 +47,10 @@ Keep this file concise and aligned with the code whenever routes, OCR routing, s
 
 ### App Settings (`config.get_settings()` / `config.save_settings()`)
 1. Reads tracked defaults from [`settings.json`](../settings.json).
-2. Overlays gitignored [`settings.local.json`](../settings.local.json) (so private keys survive `git pull`).
-3. Enforces `gemini_model` allowlist in `config.py` (`["gemini-4-hydrogen", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest"]`, default `gemini-4-hydrogen`).
-4. `save_settings()` writes full config (including `gemini_api_key`) to `settings.local.json` and writes a **sanitized** copy (`"gemini_api_key": ""`) to `settings.json`.
-5. `updater.backup_user_settings()` / `restore_user_settings()` also back up to `%TEMP%\afcr_settings_backup.json` and mark `settings.json` `--assume-unchanged` during updates.
+2. Overlays gitignored [`settings.local.json`](../settings.local.json) for user-specific values (API key, Sheet URL/title, Cloud/Offline toggle).
+3. Pins `gemini_model` to the repository default from [`settings.json`](../settings.json) validated against `SUPPORTED_GEMINI_MODELS` in `config.py` (`["gemini-4-hydrogen", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest"]`, default `gemini-4-hydrogen`), ignoring accidental/stale `gemini_model` values in `settings.local.json`.
+4. `save_settings()` saves user overrides (`gemini_api_key`, Sheet URL, engine toggle) only to `settings.local.json`, leaving tracked `settings.json` clean and sanitized (`"gemini_api_key": ""`).
+5. `updater.backup_user_settings()` / `restore_user_settings()` back up user-local keys to `%TEMP%\afcr_settings_backup.json`, strip stale `gemini_model` overrides, and unmark `--assume-unchanged` on `settings.json` so repo model updates pull cleanly from `origin/main`.
 
 ### Google Sheets Auth (`storage._get_gspread_client()`)
 1. **OAuth Token (priority 1)**: `oauth_token.json` (auto-refreshes expired token; configured via `oauth_client_secrets.json` + `/api/google-sheets/oauth-start`).

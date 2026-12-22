@@ -1,4 +1,4 @@
-1document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', () => {
   // Elements - Action Toolbar & Toggles
   const btnOpenManualModal = document.getElementById('btnOpenManualModal');
   const btnToggleScan = document.getElementById('btnToggleScan');
@@ -3322,6 +3322,9 @@ if (btnSaveAiSettings) {
       const resData = await resp.json();
 
       if (resp.ok && resData.status === 'success') {
+        if (selectGeminiModel && resData.gemini_model) {
+          selectGeminiModel.value = resData.gemini_model;
+        }
         if (scanAiBadge) {
           if (resData.ocr_engine_type === 'cloud' && resData.gemini_api_key_set) {
             scanAiBadge.textContent = '✨ Gemini Vision Active';
